@@ -165,12 +165,13 @@
         {name:'Strength',type:'int',value:null},
         {name:'Opacity',type:'int',value:null},
         {name:'Pixelated',type:'bool',value:null},
-        {name:'Position X',type:'number',value:null},
-        {name:'Position Y',type:'number',value:null},
-        {name:'Size X',type:'number',value:null},
-        {name:'Size Y',type:'number',value:null},
-        {name:'Texture Size X',type:'number',value:null},
-        {name:'Texture Size Y',type:'number',value:null},
+        {name:'Position X',type:'int',value:null},
+        {name:'Position Y',type:'int',value:null},
+        {name:'Angle',type:'int',value:null},
+        {name:'Size X',type:'int',value:null},
+        {name:'Size Y',type:'int',value:null},
+        {name:'Texture Size X',type:'int',value:null},
+        {name:'Texture Size Y',type:'int',value:null},
         {name:'Sprite',type:'selector',value:ctx=>(ctx?.spriteAssets||[]).map(a=>a.name),selected:null},
         {name:'Animation',type:'selector',value:ctx=>(ctx?.animations||[]).map(a=>a.name),selected:null}
       ],
@@ -186,7 +187,7 @@
     },
     {
       name:'setPhysics', receiver:true, group:'Actions', output:[{id:'out'}],
-      editor:[{name:'Body',type:'selector',value:()=>['Static','Kinematic','Dynamic'],selected:null},{name:'Mass',type:'number',value:null},{name:'Gravity',type:'number',value:null},{name:'Friction',type:'number',value:null},{name:'Bounciness',type:'number',value:null},{name:'Fixed Rotation',type:'bool',value:null},{name:'isCollider',type:'bool',value:null}],
+      editor:[{name:'Body',type:'selector',value:()=>['Static','Kinematic','Dynamic'],selected:null},{name:'Mass',type:'int',value:null},{name:'Gravity',type:'int',value:null},{name:'Friction',type:'int',value:null},{name:'Bounciness',type:'int',value:null},{name:'Fixed Rotation',type:'bool',value:null},{name:'isCollider',type:'bool',value:null}],
       func:(ctx,v)=>{ctx.setPhysics?.(v);return {out:true};}
     },
     {
@@ -194,14 +195,14 @@
       editor:[
         {name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''},
         {name:'Enabled',type:'bool',value:null},
-        {name:'Motor',type:'bool',value:null},{name:'Motor Speed',type:'number',value:null},{name:'Motor Torque',type:'number',value:null},
-        {name:'Limit',type:'bool',value:null},{name:'Lower Angle',type:'number',value:null},{name:'Upper Angle',type:'number',value:null},
-        {name:'Target Angle',type:'number',value:null},{name:'Return Spring',type:'number',value:null},{name:'Return Damp',type:'number',value:null},{name:'Friction Torque',type:'number',value:null},
-        {name:'Frequency',type:'number',value:null},{name:'Damping',type:'number',value:null},{name:'Distance',type:'number',value:null},{name:'Max Length',type:'number',value:null},
-        {name:'Break Force',type:'number',value:null},
-        [{name:'Anchor A X',type:'number',value:null},{name:'Anchor A Y',type:'number',value:null}],
-        [{name:'Anchor B X',type:'number',value:null},{name:'Anchor B Y',type:'number',value:null}],
-        {name:'Anchor Speed',type:'number',value:null}
+        {name:'Motor',type:'bool',value:null},{name:'Motor Speed',type:'int',value:null},{name:'Motor Torque',type:'int',value:null},
+        {name:'Limit',type:'bool',value:null},{name:'Lower Angle',type:'int',value:null},{name:'Upper Angle',type:'int',value:null},
+        {name:'Target Angle',type:'int',value:null},{name:'Return Spring',type:'int',value:null},{name:'Return Damp',type:'int',value:null},{name:'Friction Torque',type:'int',value:null},
+        {name:'Frequency',type:'int',value:null},{name:'Damping',type:'int',value:null},{name:'Distance',type:'int',value:null},{name:'Max Length',type:'int',value:null},
+        {name:'Break Force',type:'int',value:null},
+        [{name:'Anchor A X',type:'int',value:null},{name:'Anchor A Y',type:'int',value:null}],
+        [{name:'Anchor B X',type:'int',value:null},{name:'Anchor B Y',type:'int',value:null}],
+        {name:'Anchor Speed',type:'int',value:null}
       ],
       func:(ctx,v)=>{ctx.setJoint?.(v);return {out:true};}
     },
@@ -223,6 +224,51 @@
       editor:[{name:'Target',type:'selector',value:ctx=>(ctx?.allNodes||[]).filter(n=>n?.type==='node').map(n=>`${n.name} [${n.numericId}]`),selected:''},{name:'Speed',type:'int',value:100}],
       func:(ctx,v)=>{ctx.followObject?.(v.Target,v.Speed);return {out:true};}
     },
+    {
+      name:'moveAt', receiver:true, group:'Actions', output:[{id:'out'}],
+      // Dir is in degrees: 0 = right, 90 = down. Values past 360 (361, 720, -90...) wrap around. Speed 0 stops.
+      editor:[{name:'Speed',type:'int',value:100},{name:'Dir',type:'int',value:0}],
+      func:(ctx,v)=>{ctx.moveAt?.(v.Speed,v.Dir);return {out:true};}
+    },
+    {
+      name:'moveTo', receiver:true, group:'Actions', output:[{id:'out'}],
+      editor:[{name:'Speed',type:'int',value:100},{name:'To X',type:'int',value:0},{name:'To Y',type:'int',value:0}],
+      func:(ctx,v)=>{ctx.moveTo?.(v.Speed,v['To X'],v['To Y']);return {out:true};}
+    },
+    {
+      name:'setSkyBox', receiver:true, group:'Actions', output:[{id:'out'}],
+      // Changes a Sky Box of the running scene. Empty / null inputs are left unchanged.
+      editor:[
+        {name:'Sky Box',type:'selector',value:ctx=>ctx?.skyBoxNames||[],selected:''},
+        {name:'Sprite',type:'selector',value:ctx=>(ctx?.spriteAssets||[]).map(a=>a.name),selected:null},
+        {name:'Enabled',type:'bool',value:null},
+        {name:'Index',type:'int',value:null},
+        {name:'Opacity',type:'int',value:null},
+        {name:'Strength',type:'int',value:null},
+        {name:'Modulate',type:'col',value:null},
+        [{name:'Scale X',type:'int',value:null},{name:'Scale Y',type:'int',value:null}],
+        {name:'Directional Movement',type:'bool',value:null},
+        {name:'Direction Deg',type:'int',value:null},
+        {name:'Speed',type:'int',value:null},
+        {name:'FPS',type:'int',value:null},
+        {name:'Directional Rotation',type:'int',value:null},
+        {name:'Rand Rotation',type:'bool',value:null},
+        {name:'Rand Position',type:'bool',value:null},
+        {name:'Node Indexed',type:'bool',value:null}
+      ],
+      func:(ctx,v)=>{ctx.setSkyBox?.(v);return {out:true};}
+    },
+    // ---- Shaders: pixel effects applied to this Node's rendered visual (each ScriptNode keeps its own effect) ----
+    {name:'replacePixels',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Target Col',type:'col',value:'#FFFFFFFF'},{name:'Replace With',type:'col',value:'#FF0000FF'},{name:'Tolerance',type:'int',value:0}],func:(ctx,v)=>{ctx.setShader?.('replacePixels',v);return {out:true};}},
+    {name:'modulatePixels',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'TargetMinColor',type:'col',value:'#00000000'},{name:'TargetMaxColor',type:'col',value:'#FFFFFFFF'},{name:'Modulate Color',type:'col',value:'#FF0000FF'},{name:'Strength',type:'int',value:100}],func:(ctx,v)=>{ctx.setShader?.('modulatePixels',v);return {out:true};}},
+    {name:'removePixels',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Target Col',type:'col',value:'#FFFFFFFF'},{name:'Tolerance',type:'int',value:0}],func:(ctx,v)=>{ctx.setShader?.('removePixels',v);return {out:true};}},
+    {name:'grayscale',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Amount',type:'int',value:100}],func:(ctx,v)=>{ctx.setShader?.('grayscale',v);return {out:true};}},
+    {name:'invertColors',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Amount',type:'int',value:100}],func:(ctx,v)=>{ctx.setShader?.('invertColors',v);return {out:true};}},
+    {name:'adjustColors',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Brightness',type:'int',value:0},{name:'Contrast',type:'int',value:0},{name:'Saturation',type:'int',value:0},{name:'Hue Shift',type:'int',value:0}],func:(ctx,v)=>{ctx.setShader?.('adjustColors',v);return {out:true};}},
+    {name:'posterize',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Levels',type:'int',value:4}],func:(ctx,v)=>{ctx.setShader?.('posterize',v);return {out:true};}},
+    {name:'pixelate',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Size',type:'int',value:4}],func:(ctx,v)=>{ctx.setShader?.('pixelate',v);return {out:true};}},
+    {name:'outlinePixels',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[{name:'Color',type:'col',value:'#000000FF'},{name:'Width',type:'int',value:1}],func:(ctx,v)=>{ctx.setShader?.('outlinePixels',v);return {out:true};}},
+    {name:'clearShaders',receiver:true,group:'Shaders',output:[{id:'out'}],editor:[],func:(ctx)=>{ctx.clearShaders?.();return {out:true};}},
     {name:'Destroy Object',receiver:true,group:'Actions',editor:[],func:ctx=>{ctx.destroyObject?.();return {}; }},
     {name:'focusInput',receiver:true,group:'Actions',output:[{id:'out'}],editor:[],func:ctx=>{ctx.focusInput?.();return {out:true};}},
     {name:'blurInput',receiver:true,group:'Actions',output:[{id:'out'}],editor:[],func:ctx=>{ctx.blurInput?.();return {out:true};}},
@@ -292,7 +338,7 @@
     {name:'Interval',receiver:true,group:'Controls',output:[{id:'next'},{id:'out',col:'#d56cff'}],editor:[{name:'Milliseconds',type:'int',value:1000},{name:'cancellable',type:'bool',value:false}],func:()=>({out:true})},
     {name:'Timeout',receiver:true,group:'Controls',output:[{id:'next'},{id:'out',col:'#d56cff'}],editor:[{name:'Milliseconds',type:'int',value:1000},{name:'cancellable',type:'bool',value:false}],func:()=>({out:true})},
     {name:'isVisible',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[],func:ctx=>{const yes=!!ctx.isVisible?.();return {next:true,truth:yes,falsy:!yes};}},
-    {name:'getJoint',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[{name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''},{name:'Check',type:'selector',value:()=>['Broken','Enabled','Angle Above','Angle Below','Speed Above','Load Above'],selected:'Broken'},{name:'Value',type:'number',value:0}],func:(ctx,v)=>{const j=ctx.getJoint?.(v.Joint);const n=Number(v.Value)||0;let yes=false;if(j){switch(v.Check){case 'Enabled':yes=!!j.enabled;break;case 'Angle Above':yes=j.angle>n;break;case 'Angle Below':yes=j.angle<n;break;case 'Speed Above':yes=Math.abs(j.speed)>n;break;case 'Load Above':yes=j.load>n;break;default:yes=!!j.broken;}}return {next:true,truth:yes,falsy:!yes};}},
+    {name:'getJoint',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[{name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''},{name:'Check',type:'selector',value:()=>['Broken','Enabled','Angle Above','Angle Below','Speed Above','Load Above'],selected:'Broken'},{name:'Value',type:'int',value:0}],func:(ctx,v)=>{const j=ctx.getJoint?.(v.Joint);const n=Number(v.Value)||0;let yes=false;if(j){switch(v.Check){case 'Enabled':yes=!!j.enabled;break;case 'Angle Above':yes=j.angle>n;break;case 'Angle Below':yes=j.angle<n;break;case 'Speed Above':yes=Math.abs(j.speed)>n;break;case 'Load Above':yes=j.load>n;break;default:yes=!!j.broken;}}return {next:true,truth:yes,falsy:!yes};}},
     {name:'isCollidedWith',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[{name:'Type',type:'selector',value:()=>['Tag','Name'],selected:'Name'},{name:'Target',type:'selector',value:ctx=>ctx?.allNodeNames||[],selected:''}],func:(ctx,v)=>{const yes=!!ctx.isCollidedWith?.(v.Target,v.Type||'Name');return {next:true,truth:yes,falsy:!yes};}}
   ];
   const SCRIPT_OUTPUT_DEFAULT_COLORS={truth:'#3c9cff',falsy:'#ff4d4d',false:'#ff4d4d',success:'#4cd97b',err:'#ff9d45',error:'#ff9d45'};

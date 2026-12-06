@@ -67,7 +67,7 @@
       localVariablesCollapsed: true,
       scriptGroupCollapsed: Object.create(null),
       scriptLibraryFilter: '',
-      scriptLibrarySortBy: 'Group',
+      scriptLibrarySortBy: 'Name',
       scriptLibrarySortDirection: 'Ascending',
       expressionGroupCollapsed: Object.create(null),
       variableCollapsed: Object.create(null),
@@ -264,7 +264,7 @@
   function ensureSceneCamera(scene){ if(!scene)return defaultCamera(); if(!scene.camera) scene.camera=defaultCamera(); scene.camera.aspectRatio=normalizeCameraAspect(scene.camera.aspectRatio); return scene.camera; }
   function syncSceneCamera(){ const scene=currentScene(); if(scene){ state.camera=ensureSceneCamera(scene); } }
   function defaultSkyBox(){
-    return {id:`skybox-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name:'Sky Box',index:0,enabled:true,mode:'Fixed',renderMode:'Crop',scaleX:0,scaleY:0,repeatX:0,repeatY:0,source:'Sprite',sprites:[],animations:[],variation:'Singular',modulate:'#FFFFFFFF',strength:100,opacity:100,randomRotation:false,pixelated:true,closedGap:true,directionalMovement:false,scope:'Individual',fixedCoordinates:false,orientationAware:false,directionDeg:0,speed:0};
+    return {id:`skybox-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name:'Sky Box',index:0,enabled:true,mode:'Fixed',renderMode:'Crop',scaleX:0,scaleY:0,repeatX:0,repeatY:0,source:'Sprite',sprites:[],animations:[],variation:'Singular',modulate:'#FFFFFFFF',strength:100,opacity:100,randomRotation:false,pixelated:true,closedGap:true,directionalMovement:false,scope:'Individual',fixedCoordinates:false,orientationAware:false,directionDeg:0,speed:0,moveFps:0,randomPosition:false,rotationSpeed:0,nodeIndexed:false};
   }
   function normalizeSkyAssetEntry(entry){
     if(typeof entry==='string')return {name:entry.split('/').pop()||'Sprite',src:entry};
@@ -301,6 +301,9 @@
       sky.directionalMovement=!!sky.directionalMovement;sky.scope=sky.scope==='All'?'All':'Individual';sky.fixedCoordinates=!!sky.fixedCoordinates;sky.orientationAware=!!sky.orientationAware;
       sky.directionDeg=Number.isFinite(Number(sky.directionDeg))?Number(sky.directionDeg):0;
       sky.speed=Number.isFinite(Number(sky.speed))?Number(sky.speed):0;
+      // v47: Move FPS (0 = every frame), Rand Position, Directional Rotation (deg/s, signed) and Node Indexed.
+      sky.moveFps=Math.max(0,Math.min(240,Number.isFinite(Number(sky.moveFps))?Number(sky.moveFps):0));sky.randomPosition=!!sky.randomPosition;
+      sky.rotationSpeed=Number.isFinite(Number(sky.rotationSpeed))?Number(sky.rotationSpeed):0;sky.nodeIndexed=!!sky.nodeIndexed;
     });
     world.skyBoxes.sort((a,b)=>Number(a.index)-Number(b.index));
     // Compatibility alias: older project/runtime code expects the first box.
@@ -2406,6 +2409,7 @@
       controls.push(field('Strength',sky.strength,'number',v=>mutate(()=>{sky.strength=Math.max(0,Math.min(100,Number(v)||0));})));
       controls.push(field('Opacity',sky.opacity,'number',v=>mutate(()=>{sky.opacity=Math.max(0,Math.min(100,Number(v)||0));})));
       controls.push(checkboxField('Rand Rotation',sky.randomRotation,v=>mutate(()=>{sky.randomRotation=v;})));
+      controls.push(checkboxField('Rand Position',sky.randomPosition===true,v=>mutate(()=>{sky.randomPosition=!!v;})));
       controls.push(checkboxField('Pixelated',sky.pixelated!==false,v=>mutate(()=>{sky.pixelated=!!v;})));
       controls.push(checkboxField('Closed Gap',sky.closedGap!==false,v=>mutate(()=>{sky.closedGap=!!v;})));
       controls.push(checkboxField('Directional Movement',sky.directionalMovement===true,v=>mutate(()=>{sky.directionalMovement=!!v;},true,true)));
@@ -2416,6 +2420,11 @@
         controls.push(field('Direction Deg',sky.directionDeg??0,'number',v=>mutate(()=>{sky.directionDeg=Number.isFinite(Number(v))?Number(v):0;})));
         controls.push(field('Speed',sky.speed??0,'number',v=>mutate(()=>{sky.speed=Number.isFinite(Number(v))?Number(v):0;})));
       }
+      // Directional Rotation: signed speed in degrees per second. Positive turns clockwise, negative counterclockwise.
+      controls.push(field('Directional Rotation',sky.rotationSpeed??0,'number',v=>mutate(()=>{sky.rotationSpeed=Number.isFinite(Number(v))?Number(v):0;},true,true),null,()=>sky.rotationSpeed??0));
+      // Move FPS: how many times per second the movement/rotation is updated. 0 = every rendered frame (smooth).
+      if(sky.directionalMovement||Math.abs(Number(sky.rotationSpeed)||0)>.0001)controls.push(field('FPS',sky.moveFps??0,'number',v=>mutate(()=>{sky.moveFps=Math.max(0,Math.min(240,Number.isFinite(Number(v))?Number(v):0));}),null,()=>sky.moveFps??0));
+      controls.push(checkboxField('Node Indexed',sky.nodeIndexed===true,v=>mutate(()=>{sky.nodeIndexed=!!v;},true,false)));
       const section=componentCard(`Sky Box · ${sky.name||'Unnamed'}`,controls,false,null,`world-skybox:${sky.id}`);
       const assetsHost=document.createElement('div');assetsHost.className='world-skybox-assets';
       if(sky.source==='Sprite'){
@@ -2447,7 +2456,7 @@
       const remove=document.createElement('button');remove.type='button';remove.className='btn danger';remove.textContent='Remove';remove.addEventListener('click',()=>{pushHistory('Remove Sky Box');world.skyBoxes=world.skyBoxes.filter(x=>x!==sky);world.skyBoxes.forEach((x,i)=>x.index=i);syncSkyBoxCompatibility(world);renderComponentPanel();drawWorkplace();});
       moveActions.append(up,down);fileActions.append(exportBtn,remove);actions.append(moveActions,fileActions);section.querySelector('.component-body')?.append(actions);host.append(section);
     });
-    const note=document.createElement('div');note.className='world-skybox-hint';note.textContent='Lower Index values draw behind higher Index values. Direction Deg: 90 moves left; Orientation Aware rotates each tile’s movement direction with its randomized tile orientation.';host.append(note);
+    const note=document.createElement('div');note.className='world-skybox-hint';note.textContent='Lower Index values draw behind higher Index values. Direction Deg: 90 moves left; Orientation Aware rotates each tile’s movement direction with its randomized tile orientation. FPS: how many times per second movement and rotation update (0 = every frame). Directional Rotation: degrees per second, positive = clockwise, negative = counterclockwise. Node Indexed: the Sky Box is drawn between Nodes by Index (for rain, foregrounds…) instead of behind everything.';host.append(note);
   }
   function uniqueSkyBoxName(world,base){const names=new Set((world.skyBoxes||[]).map(s=>String(s.name||'').trim().toLowerCase()));let name=String(base||'Sky Box').trim()||'Sky Box',n=2;while(names.has(name.toLowerCase()))name=`${base} ${n++}`;return name;}
   function moveSkyBoxBy(sky,step,world,scene){
@@ -2567,6 +2576,7 @@
       case 'sprite': {
         const animComp=component(node,'animationsprite');
         rows=[field('Type',comp.renderType||'Image','custom-select',v=>{comp.renderType=v==='Texture'?'Texture':'Image';renderComponentPanel();drawWorkplace();},['Image','Texture'],()=>comp.renderType||'Image'),field('Source',comp.sourceType||'Sprite','custom-select',v=>{comp.sourceType=v==='Animation'?'Animation':'Sprite';renderComponentPanel();drawWorkplace();},['Sprite','Animation'],()=>comp.sourceType||'Sprite'),field('Scale Type',comp.scaleType||'Stretch','custom-select',v=>{comp.scaleType=v==='Crop'?'Crop':'Stretch';drawWorkplace();},['Stretch','Crop'],()=>comp.scaleType||'Stretch'),colorField('Modulate',comp.modulate||'#FFFFFFFF',v=>{comp.modulate=v;markEditorVisualsDirty();drawWorkplace();}),field('Strength',Math.round(clamp(Number(comp.strength??1),0,1)*100),'number',v=>{comp.strength=clamp(Number(v)/100,0,1);markEditorVisualsDirty();drawWorkplace();}),field('Opacity',Math.round(clamp(Number(comp.opacity??1),0,1)*100),'number',v=>{comp.opacity=clamp(Number(v)/100,0,1);markEditorVisualsDirty();drawWorkplace();}),checkboxField('Pixelated',!!comp.pixelated,v=>{comp.pixelated=v;drawWorkplace();}),axisVectorField('Position',comp.position||[0,0],(x,y)=>{comp.position=[x,y];drawWorkplace();}),axisVectorField('Size',comp.size||[0,0],(x,y)=>{comp.size=[Math.max(0,Number(x)||0),Math.max(0,Number(y)||0)];drawWorkplace();})];
+        rows.push(field('Angle',Number(comp.angle)||0,'number',v=>{comp.angle=Number.isFinite(Number(v))?Number(v):0;markEditorVisualsDirty();drawWorkplace();},null,()=>Number(comp.angle)||0));
         if((comp.renderType||'Image')==='Texture') rows.splice(1,0,axisVectorField('Texture Size',comp.textureSize||[0,0],(x,y)=>{comp.textureSize=[Math.max(0,Number(x)||0),Math.max(0,Number(y)||0)];markEditorVisualsDirty();drawWorkplace();}));
         if((comp.sourceType||'Sprite')==='Animation'){
           const opts=(animComp?.animations||[]).map(a=>a.name);rows.push(field('Animation',comp.animation||opts[0]||'','custom-select',v=>{comp.animation=v;drawWorkplace();},opts,()=>comp.animation||opts[0]||''));
@@ -4286,6 +4296,21 @@
     return (h^(h>>>16))>>>0;
   }
   function skyBoxPositiveMod(value,count){return ((value%count)+count)%count;}
+  // v47: Rand Position. Each tile cell gets a stable pseudo-random offset (up to half a tile in each direction).
+  function skyBoxRandomOffset(col,row,w,h){
+    return {x:(skyBoxCellHash(col,row,0x2f6b1c3d)/4294967296-.5)*w,y:(skyBoxCellHash(col,row,0x7a31e5b9)/4294967296-.5)*h};
+  }
+  // v47: Move FPS. Movement and rotation advance in steps of 1/FPS seconds; 0 means every rendered frame.
+  function skyBoxMotionTime(sky,now){
+    const fps=Number(sky?.moveFps)||0;
+    return fps>0?Math.floor(Math.max(0,now)/1000*fps)/fps*1000:now;
+  }
+  function skyBoxRotationEnabled(sky){return Math.abs(Number(sky?.rotationSpeed)||0)>.0001;}
+  function skyBoxRotationRadians(sky,now){
+    if(!skyBoxRotationEnabled(sky))return 0;
+    const degrees=(Number(sky.rotationSpeed)||0)*skyBoxMotionTime(sky,now)/1000;
+    return (((degrees%360)+360)%360)*Math.PI/180;
+  }
   function skyBoxChooseIndex(count,sky,col=0,row=0,columns=64){
     if(!count)return -1;
     const mode=sky?.variation||'Singular';
@@ -4314,7 +4339,7 @@
     return item?.image||skyBoxReadyEntry(resolved)?.image||null;
   }
   function skyBoxRenderSignature(sky,resolved,...extra){
-    return [sky?.mode,sky?.source,sky?.renderMode,sky?.variation,sky?.scaleX,sky?.scaleY,sky?.repeatX,sky?.repeatY,sky?.modulate,sky?.strength,sky?.opacity,sky?.pixelated!==false,sky?.closedGap!==false,!!sky?.randomRotation,!!sky?.directionalMovement,sky?.scope,!!sky?.fixedCoordinates,!!sky?.orientationAware,sky?.directionDeg,sky?.speed,...extra,resolved.map(row=>row.id).join(',')].join('|');
+    return [sky?.mode,sky?.source,sky?.renderMode,sky?.variation,sky?.scaleX,sky?.scaleY,sky?.repeatX,sky?.repeatY,sky?.modulate,sky?.strength,sky?.opacity,sky?.pixelated!==false,sky?.closedGap!==false,!!sky?.randomRotation,!!sky?.directionalMovement,sky?.scope,!!sky?.fixedCoordinates,!!sky?.orientationAware,sky?.directionDeg,sky?.speed,!!sky?.randomPosition,...extra,resolved.map(row=>row.id).join(',')].join('|');
   }
   function skyBoxCreateCanvas(width,height){
     const w=Math.max(1,Math.ceil(width)),h=Math.max(1,Math.ceil(height));
@@ -4384,7 +4409,8 @@
     const logicalScale=Math.max(.01,scale/dpr);
     return 2/logicalScale;
   }
-  function drawSkyBoxTileCell(ctx,img,x,y,w,h,sky,renderMode,turns=0,padIn){
+  function drawSkyBoxTileCell(ctx,img,x,y,w,h,sky,renderMode,turns=0,padIn,cellCol,cellRow){
+    if(sky?.randomPosition===true&&cellCol!==undefined){const jitter=skyBoxRandomOffset(cellCol,cellRow,w,h);x+=jitter.x;y+=jitter.y;}
     const pad=padIn===undefined?skyBoxGapPadding(ctx,sky):padIn,closed=sky?.closedGap!==false;
     ctx.save();
     if(!closed){ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();}
@@ -4413,7 +4439,7 @@
     let cols=Math.max(1,Math.ceil(width/tileW)+3),rows=Math.max(1,Math.ceil(height/tileH)+3);
     if(cols*rows>12000){const k=Math.sqrt(cols*rows/12000);tileW*=k;tileH*=k;cols=Math.ceil(width/tileW)+3;rows=Math.ceil(height/tileH)+3;}
     const opacity=skyBoxOpacity(sky);if(opacity<=0)return;
-    const speed=Number(sky.speed)||0,travel=now/1000*speed,scope=sky.scope==='All'?'All':'Individual',drawMode=sky.renderMode==='Repeat'?'Stretch':sky.renderMode;
+    const speed=Number(sky.speed)||0,travel=skyBoxMotionTime(sky,now)/1000*speed,scope=sky.scope==='All'?'All':'Individual',drawMode=sky.renderMode==='Repeat'?'Stretch':sky.renderMode;
     ctx.save();ctx.globalAlpha*=opacity;ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();skyBoxSmoothing(ctx,sky);
     if(scope==='All'){
       const baseV=skyBoxMovingVector({...sky,scope:'All'},0),rawX=baseV.x*travel,rawY=baseV.y*travel;
@@ -4422,7 +4448,7 @@
       for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
         const sourceCol=col-shiftCol,sourceRow=row-shiftRow,img=skyBoxResolvedImage(resolved,sky,sourceCol,sourceRow,1024)||first.image;
         const turns=sky.randomRotation?skyBoxCellHash(sourceCol,sourceRow,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(ctx,img,col*tileW+phaseX-tileW,row*tileH+phaseY-tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,tilePad);
+        drawSkyBoxTileCell(ctx,img,col*tileW+phaseX-tileW,row*tileH+phaseY-tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,tilePad,sourceCol,sourceRow);
       }
     }else if(sky.fixedCoordinates===true){
       // Keep each tile's cell anchored. Scroll its chosen sprite inside that cell,
@@ -4437,7 +4463,7 @@
         // cell clip slightly when Closed Gap is on so fractional transform sampling
         // cannot expose a one-pixel line between neighboring cells.
         ctx.rect(x-seamPad,y-seamPad,tileW+seamPad*2,tileH+seamPad*2);ctx.clip();
-        for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*tileW,y+shiftY+oy*tileH,tileW,tileH,sky,drawMode,turns,seamPad);
+        for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*tileW,y+shiftY+oy*tileH,tileW,tileH,sky,drawMode,turns,seamPad,col,row);
         ctx.restore();
       }
     }else{
@@ -4445,11 +4471,36 @@
       for(let row=-1;row<rows;row++)for(let col=-1;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
         const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns),x=((col*tileW+v.x*travel+tileW)%wrapW+wrapW)%wrapW-tileW,y=((row*tileH+v.y*travel+tileH)%wrapH+wrapH)%wrapH-tileH;
-        drawSkyBoxTileCell(ctx,img,x,y,tileW,tileH,sky,drawMode,turns,tilePad);
+        drawSkyBoxTileCell(ctx,img,x,y,tileW,tileH,sky,drawMode,turns,tilePad,col,row);
       }
     }
     ctx.restore();
   }
+  // v47: draws one screen-space Sky Box (Fixed or Tiled Screen), applying Directional Rotation around the screen centre.
+  // Tiled layers are drawn on a larger virtual surface so the turning pattern always covers the screen; a single
+  // Fixed image simply rotates (raise its Scale X/Y to hide the corners).
+  function drawSkyBoxScreenSpace(ctx,sky,width,height,now,tileMetrics=null){
+    const rotation=skyBoxRotationRadians(sky,now),tiledScreen=sky.mode==='Tiled Screen';
+    if(!rotation){
+      if(tiledScreen)drawSceneSkyBoxScreenTiles(ctx,sky,width,height,now,tileMetrics);
+      else drawSceneSkyBox(ctx,sky,width,height,now);
+      return;
+    }
+    normalizeSkyBoxForRender(sky);
+    const tiled=tiledScreen||skyBoxMovementEnabled(sky)||sky.renderMode==='Repeat';
+    ctx.save();ctx.translate(width/2,height/2);ctx.rotate(rotation);
+    if(tiled){
+      let metrics=tileMetrics;
+      if(!metrics){
+        const resolved=skyBoxResolveEntries(skyBoxAssets(sky),sky,now),first=skyBoxReadyEntry(resolved);
+        if(first){const dims=skyBoxTileDimensions(sky,first.raw,width,height);metrics={tileW:dims.w,tileH:dims.h,resolved,signature:`rotating:${width}:${height}`};}
+      }
+      const size=Math.hypot(width,height);ctx.translate(-size/2,-size/2);
+      drawSceneSkyBoxScreenTiles(ctx,sky,size,size,now,metrics);
+    }else{ctx.translate(-width/2,-height/2);drawSceneSkyBox(ctx,sky,width,height,now);}
+    ctx.restore();
+  }
+  function skyBoxMotionActive(sky){return skyBoxMovementEnabled(sky)||skyBoxRotationEnabled(sky);}
   function drawSceneSkyBox(ctx,sky,width,height,now=performance.now()){
     if(!ctx||!sky||sky.enabled===false||width<=0||height<=0)return;
     normalizeSkyBoxForRender(sky);
@@ -4485,7 +4536,7 @@
       c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);c.clearRect(0,0,width,height);c.beginPath();c.rect(0,0,width,height);c.clip();skyBoxSmoothing(c,sky);const buildPad=skyBoxGapPadding(c,sky);
       for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(c,img,col*tileW,row*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,buildPad);
+        drawSkyBoxTileCell(c,img,col*tileW,row*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,buildPad,col,row);
       }
       cache={signature,canvas};skyBoxScreenTileCache.set(sky,cache);
     }
@@ -4517,15 +4568,15 @@
     const display=skyBoxEditorOutputSize(),width=Math.max(1,Math.round(display.width)),height=Math.max(1,Math.round(display.height)),metrics=skyBoxEditorScreenMetrics(width,height);
     const resolved=skyBoxResolveEntries(skyBoxAssets(sky),sky,now);
     const signature=skyBoxRenderSignature(sky,resolved,width,height,metrics.type,metrics.view.w,metrics.view.h,metrics.scaleX,metrics.scaleY,'editor-runtime-screen');
-    const old=skyBoxEditorPreviewCache.get(sky);if(!skyBoxMovementEnabled(sky)&&old?.signature===signature)return old.canvas;
+    const old=skyBoxEditorPreviewCache.get(sky);if(!skyBoxMotionActive(sky)&&old?.signature===signature)return old.canvas;
     const canvas=skyBoxCreateCanvas(width,height),ctx=canvas.getContext('2d');if(!ctx)return null;
     ctx.clearRect(0,0,width,height);ctx.imageSmoothingEnabled=sky.pixelated===false;if(!sky.pixelated&&'imageSmoothingQuality' in ctx)ctx.imageSmoothingQuality='high';
     if(sky.mode==='Tiled Screen'){
       const first=skyBoxReadyEntry(resolved),ref=cameraReferenceWorldSize(state.camera),dims=first?skyBoxTileDimensions(sky,first.raw,ref.w,ref.h):null;
       const tileMetrics=dims?{tileW:dims.w*metrics.scaleX,tileH:dims.h*metrics.scaleY,resolved,signature:`editor-runtime:${metrics.type}:${width}:${height}:${metrics.scaleX}:${metrics.scaleY}`}:{resolved};
-      drawSceneSkyBoxScreenTiles(ctx,sky,width,height,now,tileMetrics);
-    }else drawSceneSkyBox(ctx,sky,width,height,now);
-    if(!skyBoxMovementEnabled(sky))skyBoxEditorPreviewCache.set(sky,{signature,canvas});
+      drawSkyBoxScreenSpace(ctx,sky,width,height,now,tileMetrics);
+    }else drawSkyBoxScreenSpace(ctx,sky,width,height,now,null);
+    if(!skyBoxMotionActive(sky))skyBoxEditorPreviewCache.set(sky,{signature,canvas});
     return canvas;
   }
   function drawEditorScreenSkyBoxPreview(ctx,sky,camera,now=performance.now()){
@@ -4562,7 +4613,9 @@
     tileW=Math.max(refW/192,tileW);tileH=Math.max(refH/192,tileH);
     const cx=Number(camera.x)||0,cy=Number(camera.y)||0,viewW=Math.max(1,Number(camera.viewW)||refW),viewH=Math.max(1,Number(camera.viewH)||refH),angle=Number(camera.angle)||0;
     const c=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle));
-    const reachX=c*viewW/2+sn*viewH/2+2,reachY=sn*viewW/2+c*viewH/2+2;
+    let reachX=c*viewW/2+sn*viewH/2+2,reachY=sn*viewW/2+c*viewH/2+2;
+    // v47: a rotating Sky Box turns around the view centre, so it must cover the whole circle around it.
+    if(skyBoxRotationEnabled(sky)){const full=Math.hypot(reachX,reachY);reachX=full;reachY=full;}
     if(skyBoxMovementEnabled(sky)){
       if(sky.scope==='Individual'&&sky.fixedCoordinates===true)drawSkyBoxFixedCoordinateWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now);
       else drawSkyBoxMovingWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now);
@@ -4589,7 +4642,7 @@
       const directPad=skyBoxGapPadding(ctx,sky),maxDirect=6000,directStride=Math.max(1,Math.ceil(Math.sqrt(Math.max(1,(lastCol-firstCol+1)*(lastRow-firstRow+1))/maxDirect)));
       for(let row=firstRow;row<=lastRow;row+=directStride)for(let col=firstCol;col<=lastCol;col+=directStride){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(ctx,img,col*tileW,row*tileH,tileW*directStride,tileH*directStride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,directPad);
+        drawSkyBoxTileCell(ctx,img,col*tileW,row*tileH,tileW*directStride,tileH*directStride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,directPad,col,row);
       }
       ctx.restore();return;
     }
@@ -4604,7 +4657,7 @@
         for(let localRow=0;localRow<chunkRows;localRow++)for(let localCol=0;localCol<chunkCols;localCol++){
           const col=startCol+localCol,row=startRow+localRow,img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
           const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-          drawSkyBoxTileCell(cctx,img,localCol*tileW,localRow*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,chunkPad);
+          drawSkyBoxTileCell(cctx,img,localCol*tileW,localRow*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,chunkPad,col,row);
         }
         piece={canvas,width:worldW,height:worldH};cache.chunks.set(key,piece);
         while(cache.chunks.size>Math.max(chunkLimit,chunksNeeded))cache.chunks.delete(cache.chunks.keys().next().value);
@@ -4615,7 +4668,7 @@
   }
   function drawSkyBoxFixedCoordinateWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now){
     const opacity=skyBoxOpacity(sky);if(opacity<=0)return;
-    const cx=Number(camera.x)||0,cy=Number(camera.y)||0,travel=(now/1000)*(Number(sky.speed)||0);
+    const cx=Number(camera.x)||0,cy=Number(camera.y)||0,travel=(skyBoxMotionTime(sky,now)/1000)*(Number(sky.speed)||0);
     const firstCol=Math.floor((cx-reachX)/tileW)-1,lastCol=Math.ceil((cx+reachX)/tileW)+1;
     const firstRow=Math.floor((cy-reachY)/tileH)-1,lastRow=Math.ceil((cy+reachY)/tileH)+1;
     const maxCells=12000,estimated=Math.max(1,lastCol-firstCol+1)*Math.max(1,lastRow-firstRow+1),stride=estimated>maxCells?Math.ceil(Math.sqrt(estimated/maxCells)):1;
@@ -4625,7 +4678,7 @@
       const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns);
       const x=col*tileW,y=row*tileH,shiftX=(((v.x*travel)%tileW+tileW)%tileW),shiftY=(((v.y*travel)%tileH+tileH)%tileH),cw=tileW*stride,ch=tileH*stride;
       ctx.save();ctx.beginPath();ctx.rect(x-seamPad,y-seamPad,cw+seamPad*2,ch+seamPad*2);ctx.clip();
-      for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*cw,y+shiftY+oy*ch,cw,ch,sky,drawMode,turns,seamPad);
+      for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*cw,y+shiftY+oy*ch,cw,ch,sky,drawMode,turns,seamPad,col,row);
       ctx.restore();
     }
     ctx.restore();
@@ -4633,14 +4686,14 @@
   function drawSkyBoxMovingWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now){
     const opacity=skyBoxOpacity(sky);if(opacity<=0)return;
     const cx=Number(camera.x)||0,cy=Number(camera.y)||0,viewW=Math.max(1,Number(camera.viewW)||1280),viewH=Math.max(1,Number(camera.viewH)||720),angle=Number(camera.angle)||0;
-    const c=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle)),speed=Number(sky.speed)||0,travel=now/1000*speed;
+    const c=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle)),speed=Number(sky.speed)||0,travel=skyBoxMotionTime(sky,now)/1000*speed;
     ctx.save();ctx.globalAlpha*=opacity;skyBoxSmoothing(ctx,sky);
     if(sky.scope==='All'){
       const v=skyBoxMovingVector({...sky,scope:'All'},0),offX=v.x*travel,offY=v.y*travel,movePad=skyBoxGapPadding(ctx,sky);
       const firstCol=Math.floor((cx-reachX-offX)/tileW),lastCol=Math.ceil((cx+reachX-offX)/tileW),firstRow=Math.floor((cy-reachY-offY)/tileH),lastRow=Math.ceil((cy+reachY-offY)/tileH);
       for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad);
+        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad,col,row);
       }
     }else{
       // Each tile is an independent moving object. Its source stays tied to its
@@ -4652,7 +4705,7 @@
       for(let row=firstRow;row<=lastRow;row+=stride)for(let col=firstCol;col<=lastCol;col+=stride){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns);
         const offX=v.x*bounded,offY=v.y*bounded;
-        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW*stride,tileH*stride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad);
+        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW*stride,tileH*stride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad,col,row);
       }
     }
     ctx.restore();
@@ -4662,6 +4715,7 @@
     const angle=Number(camera.angle)||0,corners=[[-camera.w/2,-camera.h/2],[camera.w/2,-camera.h/2],[camera.w/2,camera.h/2],[-camera.w/2,camera.h/2]].map(([x,y])=>{const p=rotatePoint(x,y,angle);return{x:camera.x+p.x,y:camera.y+p.y};});
     ctx.save();ctx.beginPath();ctx.moveTo(corners[0].x,corners[0].y);for(let i=1;i<corners.length;i++)ctx.lineTo(corners[i].x,corners[i].y);ctx.closePath();ctx.clip();
     const base=cameraReferenceWorldSize(state.camera);
+    const skyRotation=skyBoxRotationRadians(sky,now);if(skyRotation){ctx.translate(camera.x,camera.y);ctx.rotate(skyRotation);ctx.translate(-camera.x,-camera.y);}
     drawSceneSkyBoxWorldTiles(ctx,sky,{x:camera.x,y:camera.y,viewW:camera.w,viewH:camera.h,angle,referenceW:base.w,referenceH:base.h},now);
     ctx.restore();
   }
@@ -4669,11 +4723,12 @@
     if(!sky||typeof sky!=='object')return;
     sky.mode=['Tile','Tiled Screen'].includes(sky.mode)?sky.mode:'Fixed';sky.source=sky.source==='Animation'?'Animation':'Sprite';
     sky.renderMode=['Crop','Stretch','Contain','Repeat'].includes(sky.renderMode)?sky.renderMode:'Crop';sky.pixelated=sky.pixelated!==false;sky.closedGap=sky.closedGap!==false;sky.directionalMovement=!!sky.directionalMovement;sky.scope=sky.scope==='All'?'All':'Individual';sky.fixedCoordinates=!!sky.fixedCoordinates;sky.orientationAware=!!sky.orientationAware;sky.directionDeg=Number(sky.directionDeg)||0;sky.speed=Number(sky.speed)||0;
+    sky.moveFps=Math.max(0,Math.min(240,Number(sky.moveFps)||0));sky.randomPosition=!!sky.randomPosition;sky.rotationSpeed=Number(sky.rotationSpeed)||0;sky.nodeIndexed=!!sky.nodeIndexed;
     if(!Array.isArray(sky.sprites))sky.sprites=[];if(!Array.isArray(sky.animations))sky.animations=[];
   }
   function hasAnimatedVisuals(){
     const skies=sceneSkyBoxes(currentScene());
-    const animatedSky=skies.some(sky=>sky?.enabled!==false&&(skyBoxMovementEnabled(sky)||(sky?.source==='Animation'&&(sky.animations||[]).some(a=>(a.frames||[]).length>1))));
+    const animatedSky=skies.some(sky=>sky?.enabled!==false&&(skyBoxMotionActive(sky)||(sky?.source==='Animation'&&(sky.animations||[]).some(a=>(a.frames||[]).length>1))));
     return animatedSky||allNodes().some(({node})=>{if(node.type!=='node')return false;const visual=nodeVisualSource(node);return !!visual?.animated;});
   }
   function ensureEditorAnimationLoop(){
@@ -4702,7 +4757,9 @@
           else if(base){sw=Number(sprite.size?.[0])>0?Number(sprite.size[0]):base.w;sh=Number(sprite.size?.[1])>0?Number(sprite.size[1]):base.h;}
         }
       }
-      add(sp[0],sp[1],sw,sh);
+      const spriteAngle=(Number(sprite.angle)||0)*Math.PI/180;
+      if(spriteAngle){const c=Math.abs(Math.cos(spriteAngle)),s=Math.abs(Math.sin(spriteAngle));add(sp[0],sp[1],sw*c+sh*s,sw*s+sh*c);}
+      else add(sp[0],sp[1],sw,sh);
     }
     const progress=component(node,'progressbar');if(progress){const p=progress.position||[0,0];add(p[0],p[1],Math.max(1,Number(progress.width)||1),Math.max(1,Number(progress.height)||1));}
     const canvas=component(node,'canvas');if(canvas){const p=canvas.position||[0,0],s=canvas.scale||[1,1];add(p[0],p[1],(Number(canvas.width)||320)*Math.abs(Number(s[0])||1),(Number(canvas.height)||180)*Math.abs(Number(s[1])||1));}
@@ -4773,12 +4830,16 @@
     ctx.fillStyle='#202020';ctx.fillRect(0,0,rect.width,rect.height);drawGrid(ctx,rect);
     ctx.save();ctx.translate(rect.width/2+state.pan.x,rect.height/2+state.pan.y);ctx.scale(state.zoom,state.zoom);
     const skyCam=cameraEditorFrame(),skies=sceneSkyBoxes(currentScene()),skyNow=performance.now();
-    for(const sky of skies){if(sky?.enabled===false)continue;if(sky.mode==='Tile')drawEditorWorldSkyBox(ctx,sky,skyCam,skyNow);else drawEditorScreenSkyBoxPreview(ctx,sky,skyCam,skyNow);}
+    const drawEditorSkyLayer=sky=>{if(sky.mode==='Tile')drawEditorWorldSkyBox(ctx,sky,skyCam,skyNow);else drawEditorScreenSkyBoxPreview(ctx,sky,skyCam,skyNow);};
+    // Node Indexed Sky Boxes are drawn between Nodes by Index (below); the rest stay behind everything.
+    const indexedSkies=skies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed===true);let indexedSkyAt=0;
+    for(const sky of skies){if(sky?.enabled===false||sky.nodeIndexed===true)continue;drawEditorSkyLayer(sky);}
     drawAxes(ctx);drawCameraViewport(ctx,rect);drawSelectedSubCameraViewports(ctx,selectedSceneNodes().filter(n=>runtimeNodeVisible(n)));
     const renderNodes=sortedRenderNodes();
     const halfW=rect.width/(2*Math.max(.01,state.zoom))+220,stateHalfH=rect.height/(2*Math.max(.01,state.zoom))+180;
     const centerX=-state.pan.x/state.zoom,centerY=-state.pan.y/state.zoom;
     renderNodes.forEach(node=>{
+      while(indexedSkyAt<indexedSkies.length&&Number(indexedSkies[indexedSkyAt].index)<=nodeIndex(node))drawEditorSkyLayer(indexedSkies[indexedSkyAt++]);
       if(component(node,'node')?.visible===false)return;
       const t=component(node,'transform');
       const pos=editorNodeWorldPosition(node),x=pos.x,y=pos.y,sx=Number(t?.scale?.[0]||1),sy=Number(t?.scale?.[1]||1),angle=Number(t?.angle?.[0]||0);
@@ -4806,6 +4867,7 @@
         ctx.restore();
       }else drawNodeVisual(ctx,node,x,y,sx,sy,angle);
     });
+    while(indexedSkyAt<indexedSkies.length)drawEditorSkyLayer(indexedSkies[indexedSkyAt++]);
     ctx.imageSmoothingEnabled=true;
     if(ctx.imageSmoothingQuality==='nearest')ctx.imageSmoothingQuality='low';
     const selectedNodes=selectedSceneNodes().filter(n=>runtimeNodeVisible(n));if(selectedNodes.length>1){drawMultiSelectionGizmo(ctx,selectedNodes);selectedNodes.forEach(node=>drawSelectedCollider(ctx,node));}else{const selected=selectedNodes[0]||selectedNode();if(selected&&runtimeNodeVisible(selected))drawGizmo(ctx,selected);if(selected&&runtimeNodeVisible(selected))drawSelectedCollider(ctx,selected);}drawSelectedJoints(ctx,selectedNodes.length?selectedNodes:[selectedNode()].filter(Boolean));drawEditorUIComponents(ctx);ctx.restore();
@@ -5235,6 +5297,9 @@
         const e=spriteTileEntry(img,dw,dh,sprite?.scaleType==='Crop'?'Crop':'Stretch',modulate,modulateStrength,visual.pixelated);
         ctx.drawImage(e.tile,dx,dy,dw,dh);
       };
+      // v47: Sprite Angle (degrees, clockwise) turns the sprite around its own centre.
+      const spriteAngle=Number(sprite?.angle)||0,pivotX=m?m.x:base.x,pivotY=m?m.y:base.y;
+      if(spriteAngle){ctx.save();ctx.translate(pivotX,pivotY);ctx.rotate(spriteAngle*Math.PI/180);ctx.translate(-pivotX,-pivotY);}
       if(m){
         const dx=m.x-m.w/2,dy=m.y-m.h/2;
         if(sprite?.renderType==='Texture'){
@@ -5243,6 +5308,7 @@
           drawSpriteTexture(ctx,img,dx,dy,regionW,regionH,tileW,tileH,sprite,visual.pixelated);
         }else drawOne(dx,dy,m.w,m.h);
       }else drawOne(base.x-base.w/2,base.y-base.h/2,base.w,base.h);
+      if(spriteAngle)ctx.restore();
       ctx.globalAlpha=prevAlpha;ctx.imageSmoothingEnabled=prevSmooth;
     };
     const drawProgress=progress=>{
@@ -7510,7 +7576,7 @@
     addSortOption('Descending','direction','Descending',sortDirection==='Descending');
     sort.append(sortMenu); toolbar.append(search,sort); host.append(toolbar);
 
-    ['Events','Actions','Controls'].forEach(group=>{
+    ['Events','Actions','Controls','Shaders'].forEach(group=>{
       const nodes=(groups[group]||[]).slice();
       if(sortBy==='Name')nodes.sort((a,b)=>String(a.label||a.name).localeCompare(String(b.label||b.name),undefined,{numeric:true,sensitivity:'base'}));
       if(sortDirection==='Descending')nodes.reverse();
@@ -7665,6 +7731,8 @@
       out[nodeId].forEach(sn=>{
         const def=scriptNodeDefinition(sn?.defName);
         if(def&&Array.isArray(sn.values)) sn.values=restoreSelectorDefinition(sn.values,def.editor||[]);
+        // v47: ScriptNode inputs are 'int' (there is no separate 'number' type any more).
+        if(Array.isArray(sn?.values))migrateScriptNumberToInt(sn.values);
         if(def?.name==='createParticles'){migrateCreateParticlesScriptNode(sn,def);restoreParticleStateDefinitions(sn,def);}
         if(def?.name==='setSprite')migrateSetSpriteScriptNode(sn,def);
         if(def?.name==='setVariable'&&Array.isArray(sn.values)){
@@ -7674,6 +7742,12 @@
       });
     });
     return out;
+  }
+  function migrateScriptNumberToInt(entries){
+    for(const entry of Array.isArray(entries)?entries:[]){
+      if(Array.isArray(entry))migrateScriptNumberToInt(entry);
+      else if(entry&&typeof entry==='object'&&String(entry.type).toLowerCase()==='number')entry.type='int';
+    }
   }
   function cloneEditorDefinition(entries){
     if(Array.isArray(entries)) return entries.map(cloneEditorDefinition);
@@ -7827,6 +7901,29 @@
     input.onblur=()=>finish((type==='int'||type==='number')?(Number(input.value)||0):input.value);
     wrap.append(input);setTimeout(()=>{input.focus();input.select?.();},0);return wrap;
   }
+  const SCRIPT_SELECTOR_EMPTY='(Empty)',SCRIPT_SELECTOR_EXPRESSION='Expression';
+  // Set while an expression for a selector input is evaluated: ctx.selector.length is the number of options, null otherwise.
+  let scriptExpressionSelectorLength=null;
+  // Event selectors (onKeybind, onTouch...) pick which event fires the script and are fixed when the game starts.
+  function scriptSelectorAllowsExpression(sn){return scriptNodeDefinition(sn?.defName)?.group!=='Events';}
+  // The options a selector input offers (same lists as the editor dropdowns), not counting (Empty) and Expression.
+  function scriptSelectorOptions(sn,entry,node=null){
+    const flat=flattenEditor(sn?.values||[]);
+    const staticValue=name=>{const it=flat.find(x=>x.entry.name===name);if(!it||Object.prototype.hasOwnProperty.call(sn?.expressions||{},it.path))return undefined;return scriptEditorValue(sn,it);};
+    let options=node?evaluateSelectorRuntime(entry.value,node):evaluateSelector(entry.value);
+    const name=entry?.name;
+    if(['onCollideWith','isCollidedWith'].includes(sn?.defName)&&name==='Target'){
+      const ctx=expressionContext();options=String(staticValue('Type')??'Name')==='Tag'?(ctx.tagNames||[]):(ctx.allNodeNames||[]);
+    }else if(sn?.defName==='setVariable'&&name==='Name')options=variableList(String(staticValue('Type')??'Global')).map(v=>v.name);
+    else if((sn?.defName==='saveVariable'||sn?.defName==='loadVariable')&&name==='Name')options=variableList(String(staticValue('Scope')??'Global')).map(v=>v.name);
+    return (Array.isArray(options)?options:[]).map(v=>String(v));
+  }
+  // Expression result for a selector: a 0-based index into the options, or the option text itself.
+  function runtimeSelectorExpressionValue(value,options){
+    value=runtimeUnwrapReactiveValue(value);
+    if(typeof value==='number'&&Number.isFinite(value)){const list=Array.isArray(options)?options:[],index=Math.trunc(value);return index>=0&&index<list.length?String(list[index]):'';}
+    return value;
+  }
   function scriptInputButton(sn,item){
     const entry=item.entry,isExpression=Object.prototype.hasOwnProperty.call(sn.expressions,item.path);
     let value=scriptEditorValue(sn,item);
@@ -7859,31 +7956,23 @@
         renderScriptCanvas();
       });wrap.append(select);return wrap;
     }
-    if(entry.type==='selector'&&!isExpression){
-      let options=evaluateSelector(entry.value);
-      if(sn.defName==='setVariable'&&entry.name==='Name'){
-        const typeItem=flattenEditor(sn.values).find(x=>x.entry.name==='Type');
-        const selectedType=String(typeItem?scriptEditorValue(sn,typeItem):'Global');
-        options=variableList(selectedType).map(v=>v.name);
-      }
-      if(['onCollideWith','isCollidedWith'].includes(sn.defName)&&entry.name==='Target'){
-        const typeItem=flattenEditor(sn.values).find(x=>x.entry.name==='Type');
-        const targetType=String(typeItem?scriptEditorValue(sn,typeItem):'Name');
-        const ctx=expressionContext();
-        options=targetType==='Tag'?(ctx.tagNames||[]):(ctx.allNodeNames||[]);
-      }
-      if((sn.defName==='saveVariable'||sn.defName==='loadVariable')&&entry.name==='Name'){
-        const scopeItem=flattenEditor(sn.values).find(x=>x.entry.name==='Scope');
-        const selectedScope=String(scopeItem?scriptEditorValue(sn,scopeItem):'Global');
-        options=variableList(selectedScope).map(v=>v.name);
-      }
-      if(value!=='' && !options.includes(String(value))) { entry.selected=''; value=''; }
+    if(entry.type==='selector'){
+      // v47: every selector starts with (Empty) and Expression. An Expression returns the 0-based index of the option
+      // (0 to ctx.selector.length - 1); a plain string that is one of the options still works too.
+      const options=scriptSelectorOptions(sn,entry);
+      if(!isExpression&&value!==''&&!options.includes(String(value))){entry.selected='';value='';}
+      const allowExpression=scriptSelectorAllowsExpression(sn);
       const wrap=document.createElement('div');wrap.className='script-selector-wrap';
-      const select=customSelect(String(value??''),options,choice=>{
-        const oldChoice=scriptEditorValue(sn,item);
-        if(String(oldChoice??'')===String(choice??''))return;
+      const shown=isExpression?SCRIPT_SELECTOR_EXPRESSION:(String(value??'')===''?SCRIPT_SELECTOR_EMPTY:String(value));
+      if(isExpression)wrap.title=`Expression: ${String(sn.expressions[item.path]??'').slice(0,200)}`;
+      const choices=[SCRIPT_SELECTOR_EMPTY,...(allowExpression?[SCRIPT_SELECTOR_EXPRESSION]:[]),...options];
+      const select=customSelect(shown,choices,choice=>{
+        if(choice===SCRIPT_SELECTOR_EXPRESSION){openExpressionEditor(sn,item.path,entry);return;}
+        const next=choice===SCRIPT_SELECTOR_EMPTY?'':choice;
+        const oldChoice=isExpression?null:scriptEditorValue(sn,item);
+        if(!isExpression&&String(oldChoice??'')===next)return;
         pushHistory(`Edit ${item.name||'ScriptNode input'}`);
-        entry.selected=choice;delete sn.expressions[item.path];
+        entry.selected=next;delete sn.expressions[item.path];
         if(sn.defName==='setVariable'&&entry.name==='Type'){
           const nameItem=flattenEditor(sn.values).find(x=>x.entry.name==='Name');if(nameItem)nameItem.entry.selected='';
         }
@@ -7896,7 +7985,13 @@
           syncVariableStorageSelector(sn,'Scope');
         }
         renderScriptCanvas();
-      });wrap.append(select);return wrap;
+      });
+      const showSelectorContext=(x,y)=>showContextMenu([
+        ...(allowExpression?[{label:'Expression',action:()=>openExpressionEditor(sn,item.path,entry)}]:[]),
+        {label:'Clear',action:()=>{pushHistory(`Clear ${item.name||'ScriptNode input'}`);delete sn.expressions[item.path];entry.selected='';renderScriptCanvas();}}
+      ],x,y);
+      wrap.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();showSelectorContext(e.clientX,e.clientY);});
+      wrap.append(select);return wrap;
     }
     const b=document.createElement('button');b.type='button';b.className='script-input';
     const effectiveType=scriptEntryTypeForSetVariable(sn,item);
@@ -7981,6 +8076,15 @@
     const card=document.createElement('article');card.className=`script-node-card script-group-${group.toLowerCase().replace(/[^a-z0-9]+/g,'-')}${state.script.selectedNodeIds?.includes(sn.id)?' selected':''}${state.script.selectedNodeIds?.length>1&&state.script.selectedNodeIds.includes(sn.id)?' multi-selected':''}${enabled?'':' script-node-require-disabled'}`;card.dataset.scriptNodeId=sn.id;card.dataset.scriptGroup=group;card.style.left=`${sn.x}px`;card.style.top=`${sn.y}px`;card.setAttribute('aria-disabled',enabled?'false':'true');card.title=enabled?'':`Requires ${def.require}`;
     if(!enabled)card.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();showScriptRequirementPrompt(def);},true);
     const title=document.createElement('div');title.className='script-node-title';title.textContent=def.label||def.name;card.append(title);
+    // v47: Comments. The label sits on top of the ScriptNode; pressing it shows the comment (if one was written).
+    const commentLabel=scriptCommentLabel(sn);
+    if(commentLabel){
+      const tag=document.createElement('button');tag.type='button';tag.className='script-node-comment-label';tag.textContent=commentLabel;
+      const hasText=!!scriptCommentText(sn);tag.classList.toggle('has-comment',hasText);tag.title=hasText?'Show comment':commentLabel;
+      tag.addEventListener('pointerdown',e=>e.stopPropagation());
+      tag.addEventListener('click',e=>{if(!hasText)return;e.stopPropagation();openScriptCommentPopover(sn,tag);});
+      card.append(tag);
+    }
     if(def.receiver){const input=document.createElement('button');input.className='script-input-port';input.title='Input';input.setAttribute('aria-label','Input');input.style.setProperty('--script-port-color','#8a8a8a');input.addEventListener('click',e=>e.stopPropagation());card.append(input);}
     const fields=document.createElement('div');fields.className='script-editor-fields';
     const cardItems=flattenEditor(sn.values),selectedParticle=sn.defName==='createParticles'?particleSelectedIndex(sn):0;
@@ -8036,7 +8140,7 @@
       port.style.setProperty('--script-port-color',semanticColor);
       attachOutputDrag(port);row.append(label,port);outputs.append(row);
     });if(outputs.children.length)card.append(outputs);
-    card.addEventListener('click',e=>{if(e.target.closest('.script-input,.script-input-port,.script-output-port'))return;selectScriptNode(sn,e);renderScriptCanvas();});
+    card.addEventListener('click',e=>{if(e.target.closest('.script-input,.script-input-port,.script-output-port'))return;if(e.target.closest('.script-node-comment-label.has-comment'))return;selectScriptNode(sn,e);renderScriptCanvas();});
     card.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();scriptContextMenu(sn,e.clientX,e.clientY);});
     attachScriptDrag(card,sn);return card;
   }
@@ -8078,7 +8182,50 @@
   function requestDeleteScriptNodes(ids,action='Delete'){const set=new Set(ids||[]);if(!set.size)return;const targets=scriptList().filter(sn=>set.has(sn.id));if(!targets.length)return;const names=targets.map(sn=>{const d=scriptNodeDefinition(sn.defName);return d?.name||sn.defName||'ScriptNode';});const label=names.length===1?`“${names[0]}”`:`${names.length} selected ScriptNodes`;askConfirm(action==='Cut'?'Cut ScriptNodes':'Delete ScriptNodes',`${action==='Cut'?'Cut':'Delete'} ${label}?`,()=>deleteScriptNodesNow([...set]),action);}
   function disconnectScriptNode(id){const con=state.script.connectionsByNode[state.script.nodeId]||[];if(!con.some(c=>c.from===id||c.to===id))return;pushHistory('Disconnect ScriptNode');state.script.connectionsByNode[state.script.nodeId]=con.filter(c=>c.from!==id&&c.to!==id);renderScriptCanvas();status('ScriptNode disconnected');}
   function defForScriptDoc(sn){return scriptNodeDefinition(sn?.defName)?.name||sn?.defName||'ScriptNode';}
-  function scriptContextMenu(sn,x,y){selectScriptNode(sn,{shiftKey:false,ctrlKey:false,metaKey:false});renderScriptCanvas();const many=selectedScriptNodes().length>1;const selected=selectedScriptNodes();showContextMenu([{label:`${selected.length} selected`,icon:'selectall',disabled:!many},{label:'Cut',icon:'cut',shortcut:window.UIXKeyBinds?.shortcutFor('cut','script'),action:()=>cutScriptNodes()},{label:'Copy',icon:'copy',shortcut:window.UIXKeyBinds?.shortcutFor('copy','script'),action:()=>copyScriptNodes()},{label:'Paste',icon:'paste',shortcut:window.UIXKeyBinds?.shortcutFor('paste','script'),disabled:!state.script.clipboard,action:()=>pasteScriptNodes()},{label:'Duplicate',icon:'duplicate',shortcut:window.UIXKeyBinds?.shortcutFor('duplicate','script'),action:()=>duplicateScriptNodes()},{label:'Snap',icon:'snap',shortcut:window.UIXKeyBinds?.shortcutFor('snap','script'),action:()=>snapScriptToNode(sn)},{label:'Disconnect',icon:'disconnect',action:()=>disconnectScriptNode(sn.id)},{label:'Delete',icon:'delete',shortcut:window.UIXKeyBinds?.shortcutFor('delete','script'),action:()=>requestDeleteScriptNodes(selectedScriptNodes().map(x=>x.id))},{label:'Select All',icon:'selectall',shortcut:window.UIXKeyBinds?.shortcutFor('selectAll','script'),action:()=>{const ids=scriptList().map(x=>x.id);if(JSON.stringify(state.script.selectedNodeIds||[])!==JSON.stringify(ids))pushHistory('Select All ScriptNodes');state.script.selectedNodeIds=ids;state.script.selectedNodeId=ids.at(-1)||null;state.script.selectionAnchorId=state.script.selectedNodeId;renderScriptCanvas();}},{label:'? Documentation',icon:'help',action:()=>openDocumentation(defForScriptDoc(sn))}],x,y);}
+  // ---- ScriptNode comments (sn.comment = {label,text}; saved with the project) ----
+  function scriptCommentLabel(sn){return sn&&sn.comment&&typeof sn.comment==='object'?String(sn.comment.label??'').trim():'';}
+  function scriptCommentText(sn){return sn&&sn.comment&&typeof sn.comment==='object'?String(sn.comment.text??''):'';}
+  let scriptCommentPopover=null;
+  function closeScriptCommentPopover(){if(scriptCommentPopover){scriptCommentPopover.remove();scriptCommentPopover=null;}}
+  function openScriptCommentPopover(sn,anchor){
+    closeScriptCommentPopover();
+    const pop=document.createElement('div');pop.className='script-comment-popover';pop.setAttribute('role','dialog');
+    const head=document.createElement('div');head.className='script-comment-popover-label';head.textContent=scriptCommentLabel(sn);
+    const body=document.createElement('div');body.className='script-comment-popover-text';body.textContent=scriptCommentText(sn);
+    pop.append(head,body);document.body.append(pop);scriptCommentPopover=pop;
+    const r=anchor.getBoundingClientRect(),pr=pop.getBoundingClientRect(),pad=8;
+    pop.style.left=`${clamp(r.left,pad,Math.max(pad,innerWidth-pr.width-pad))}px`;
+    const below=r.bottom+6,above=r.top-pr.height-6;
+    pop.style.top=`${clamp(below+pr.height+pad>innerHeight&&above>=pad?above:below,pad,Math.max(pad,innerHeight-pr.height-pad))}px`;
+    const dismiss=e=>{if(e.type==='keydown'){if(e.key!=='Escape')return;}else if(pop.contains(e.target)||e.target===anchor)return;closeScriptCommentPopover();document.removeEventListener('pointerdown',dismiss,true);document.removeEventListener('keydown',dismiss,true);};
+    setTimeout(()=>{document.addEventListener('pointerdown',dismiss,true);document.addEventListener('keydown',dismiss,true);},0);
+  }
+  function openScriptCommentModal(sn){
+    if(!sn)return;closeScriptCommentPopover();
+    const editing=!!scriptCommentLabel(sn);
+    const modal=document.createElement('section');modal.className='modal script-comment-modal';modal.id=`script-comment-${Date.now()}`;modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');
+    modal.innerHTML=`<div class="modal-header"><div><h3>${editing?'Edit Comment':'Add Comment'}</h3><p>The Label is shown on top of the ScriptNode. The Comment is optional.</p></div><button type="button" class="modal-close" aria-label="Close"><i class="ui-svg" data-icon="close"></i></button></div>`
+      +`<div class="script-comment-body"><label class="script-comment-field"><span>Label</span><input type="text" class="script-comment-label-input" maxlength="80" autocomplete="off"></label><label class="script-comment-field"><span>Comment (optional)</span><textarea class="script-comment-text-input" rows="5"></textarea></label></div>`
+      +`<div class="modal-actions">${editing?'<button type="button" class="btn danger remove">Remove Comment</button>':''}<button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary apply">${editing?'Save':'Add'}</button></div>`;
+    document.body.append(modal);showModal(modal);
+    const labelInput=$('.script-comment-label-input',modal),textInput=$('.script-comment-text-input',modal);
+    labelInput.value=scriptCommentLabel(sn);textInput.value=scriptCommentText(sn);
+    const close=()=>{closeModal(modal);modal.remove();};
+    $('.modal-close',modal).onclick=close;$('.cancel',modal).onclick=close;
+    $('.apply',modal).onclick=()=>{
+      const label=labelInput.value.trim();
+      if(!label){flashValidationError(labelInput);status('Enter a Label for the comment');labelInput.focus();return;}
+      const text=textInput.value;
+      pushHistory(editing?'Edit ScriptNode Comment':'Add ScriptNode Comment');
+      sn.comment={label,text};close();renderScriptCanvas();status(editing?'Comment updated':'Comment added');
+    };
+    const removeButton=$('.remove',modal);
+    if(removeButton)removeButton.onclick=()=>{pushHistory('Remove ScriptNode Comment');delete sn.comment;close();renderScriptCanvas();status('Comment removed');};
+    labelInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('.apply',modal).click();}else if(e.key==='Escape'){e.preventDefault();close();}});
+    textInput.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});
+    setTimeout(()=>{labelInput.focus();labelInput.select?.();},0);
+  }
+  function scriptContextMenu(sn,x,y){selectScriptNode(sn,{shiftKey:false,ctrlKey:false,metaKey:false});renderScriptCanvas();const many=selectedScriptNodes().length>1;const selected=selectedScriptNodes();showContextMenu([{label:`${selected.length} selected`,icon:'selectall',disabled:!many},{label:'Cut',icon:'cut',shortcut:window.UIXKeyBinds?.shortcutFor('cut','script'),action:()=>cutScriptNodes()},{label:'Copy',icon:'copy',shortcut:window.UIXKeyBinds?.shortcutFor('copy','script'),action:()=>copyScriptNodes()},{label:'Paste',icon:'paste',shortcut:window.UIXKeyBinds?.shortcutFor('paste','script'),disabled:!state.script.clipboard,action:()=>pasteScriptNodes()},{label:'Duplicate',icon:'duplicate',shortcut:window.UIXKeyBinds?.shortcutFor('duplicate','script'),action:()=>duplicateScriptNodes()},{label:'Snap',icon:'snap',shortcut:window.UIXKeyBinds?.shortcutFor('snap','script'),action:()=>snapScriptToNode(sn)},{label:scriptCommentLabel(sn)?'Edit Comment':'Add Comment',icon:'edit',action:()=>openScriptCommentModal(sn)},{label:'Disconnect',icon:'disconnect',action:()=>disconnectScriptNode(sn.id)},{label:'Delete',icon:'delete',shortcut:window.UIXKeyBinds?.shortcutFor('delete','script'),action:()=>requestDeleteScriptNodes(selectedScriptNodes().map(x=>x.id))},{label:'Select All',icon:'selectall',shortcut:window.UIXKeyBinds?.shortcutFor('selectAll','script'),action:()=>{const ids=scriptList().map(x=>x.id);if(JSON.stringify(state.script.selectedNodeIds||[])!==JSON.stringify(ids))pushHistory('Select All ScriptNodes');state.script.selectedNodeIds=ids;state.script.selectedNodeId=ids.at(-1)||null;state.script.selectionAnchorId=state.script.selectedNodeId;renderScriptCanvas();}},{label:'? Documentation',icon:'help',action:()=>openDocumentation(defForScriptDoc(sn))}],x,y);}
   function applyScriptPanelState(){
     const layout=$('#scriptModal .script-layout'),left=$('#scriptModal .script-left'),right=$('#scriptInspector');
     if(!layout||!left||!right)return;
@@ -8157,8 +8304,8 @@
       const name=document.createElement('button');
       name.type='button';
       name.className='script-inspector-name';
-      name.textContent=def.name;
-      name.title=def.name;
+      name.textContent=scriptCommentLabel(sn)?`${def.name} · ${scriptCommentLabel(sn)}`:def.name;
+      name.title=scriptCommentLabel(sn)?`${def.name} · ${scriptCommentLabel(sn)}`:def.name;
       name.addEventListener('click',e=>{selectScriptNode(sn,e);renderScriptCanvas();});
       const actions=document.createElement('div');
       actions.className='script-inspector-actions';
@@ -8335,6 +8482,7 @@
     state.script.editingInput={sn,path,entry,hadExpression,originalExpression:hadExpression?String(sn.expressions[path]??''):null};
     $('#expressionTitle').textContent=entry.name||'Input';
     let value=hadExpression?String(sn.expressions[path]??''):String(entry.value??'');
+    if(!hadExpression&&String(entry?.type||'').toLowerCase()==='selector'){const options=scriptSelectorOptions(sn,entry),at=options.indexOf(String(entry.selected??''));value=String(Math.max(0,at));}
     // Preserve existing expressions exactly; only apply the string-literal fallback to plain values.
     if(!hadExpression&&String(entry?.type||'').toLowerCase()==='str'&&value.trim()){
       try{inferExpressionValue(value,entry?.value);}
@@ -8533,7 +8681,7 @@
     if(created.length)resetAutoSaveTimer();
     return created;
   }
-  function expressionTypeError(entry,value){
+  function expressionTypeError(entry,value,sn=null){
     const type=String(entry?.type||'str').toLowerCase();
     if(value&&typeof value.then==='function')return null;
     if(type==='str') return null;
@@ -8541,11 +8689,16 @@
     if(type==='int'||type==='number') return typeof value==='number'&&Number.isFinite(value)?null:'Expected a numeric expression (the evaluated result must be a number).';
     if(type==='bool') return typeof value==='boolean'?null:'Expected a bool expression (the evaluated result must be true or false).';
     if(type==='col'){if(typeof value!=='string')return 'Expected a color string.';try{parseColor(value);return null;}catch{return 'Expected a valid RGBA/hex color string.';}}
-    if(type==='selector'){if(typeof value!=='string')return 'Expected a selector value (string).';const options=evaluateSelector(entry.value);if(options.length&&!options.includes(value))return 'Value is not one of the selector options.';return null;}
+    if(type==='selector'){
+      const options=sn?scriptSelectorOptions(sn,entry):evaluateSelector(entry.value);
+      if(typeof value==='number'){if(!Number.isInteger(value))return 'A selector index must be a whole number (0 to ctx.selector.length - 1).';if(options.length&&(value<0||value>=options.length))return `Selector index must be 0 to ${options.length-1} (ctx.selector.length is ${options.length}).`;return null;}
+      if(typeof value!=='string')return 'Expected a selector index (0 to ctx.selector.length - 1) or an option text.';
+      if(options.length&&!options.includes(value))return 'Value is not one of the selector options.';return null;
+    }
     if(type==='list')return Array.isArray(value)?null:'Expected a List expression (the evaluated result must be an array).';
     return null;
   }
-  function coerceExpressionValue(entry,value){const type=String(entry?.type||'str').toLowerCase();if(type==='str')return String(value??'');if(type==='int'||type==='number')return Number(value);if(type==='bool')return !!value;if(type==='col')return String(value);if(type==='selector')return String(value);if(type==='list')return Array.isArray(value)?value:parseListValue(value);return value;}
+  function coerceExpressionValue(entry,value){const type=String(entry?.type||'str').toLowerCase();if(type==='str')return String(value??'');if(type==='int'||type==='number')return Number(value);if(type==='bool')return !!value;if(type==='col')return String(value);if(type==='selector')return typeof value==='number'?value:String(value);if(type==='list')return Array.isArray(value)?value:parseListValue(value);return value;}
   function validateExpression(){
     const input=$('#expressionInput'),error=$('#expressionError'),save=$('#expressionModal [data-action="apply-expression"]');
     if(!input||!error)return true;
@@ -8557,8 +8710,9 @@
         validateIIFEExpressionSource(source);
         const executable=runtimeRewriteOntickBreakStatements(source);
         new Function('ctx','Math','scriptHere','"use strict";return ('+executable+');');
-        const value=inferExpressionValue(source,edit?.entry?.value);
-        if(edit&&!hasMissing){typeMessage=expressionTypeError(edit.entry,value)||'';}
+        scriptExpressionSelectorLength=edit?.entry?.type==='selector'?scriptSelectorOptions(edit.sn,edit.entry).length:null;
+        let value;try{value=inferExpressionValue(source,edit?.entry?.value);}finally{scriptExpressionSelectorLength=null;}
+        if(edit&&!hasMissing){typeMessage=expressionTypeError(edit.entry,value,edit.sn)||'';}
       }catch(err){
         const isExistingExpression=!!edit?.hadExpression;
         const isString=String(edit?.entry?.type||'').toLowerCase()==='str';
@@ -8603,7 +8757,7 @@
   }
   function clearExpression(){
     const edit=state.script.editingInput;if(edit&&Object.prototype.hasOwnProperty.call(edit.sn.expressions,edit.path)){pushHistory(`Clear ${edit.entry.name||'ScriptNode input'}`);delete edit.sn.expressions[edit.path];}
-    if(edit)$('#expressionInput').value=String(edit.entry.value??'');
+    if(edit)$('#expressionInput').value=String(edit.entry?.type==='selector'?'':(edit.entry.value??''));
     validateExpression();renderScriptCanvas();
   }
 
@@ -8698,6 +8852,8 @@
       input:(()=>{const c=node?component(node,'input'):null;return {get value(){return String(c?.txt??'');},get align(){return c?.align||'Center';},get justify(){return c?.justify||'Left';}};})(),
       get color_value(){const raw=String(component(node,'colorinput')?.color||'#FFFFFF');try{return rgbaToHex(parseColor(raw)).slice(0,7).toUpperCase();}catch{return raw; }},
       col:expressionColorHelpers,
+      // ctx.selector.length: number of options of the selector input being edited (null for any other input type).
+      selector:{get length(){return scriptExpressionSelectorLength;}},
       list:{pickRandom:arr=>{const values=Array.isArray(arr)?arr:[];return values.length?values[Math.floor(Math.random()*values.length)]:null;}},
       velocity,
       velocityX:velocity.velocityX,velocityY:velocity.velocityY,angularVelocity:velocity.angularVelocity,
@@ -8706,7 +8862,7 @@
       scriptHere:null,
       ontick:{exec:(callback)=>{if(typeof callback!=='function')throw new TypeError('ctx.ontick.exec requires a lambda function');const value=callback(currentValue,context,Math);return value===RUNTIME_ONTICK_BREAK?currentValue:value;}},
       sceneData:currentScene(),sceneList:state.scenes,
-      audioAssets:[...(state.assets.Audio||[]), ...(state.assets.MIDI||[])],midiAssets:state.assets.MIDI||[],spriteAssets:state.assets.Sprite||[],
+      audioAssets:[...(state.assets.Audio||[]), ...(state.assets.MIDI||[])],midiAssets:state.assets.MIDI||[],spriteAssets:state.assets.Sprite||[],skyBoxNames:sceneSkyBoxes(currentScene()).map(s=>s.name),
       allNodes:allNodes().map(x=>x.node),
       allNodeNames:[...new Set(allNodes().filter(x=>x.node?.type==='node').map(x=>String(x.node.name||'').trim()).filter(Boolean))],
       jointNames:(node?component(node,'joints')?.joints||[]:[]).map(j=>String(j.name||'')).filter(Boolean),
@@ -8811,6 +8967,7 @@
         {label:'isNaN(value)',value:'isNaN(value)',title:'Check whether a value is NaN after numeric coercion.'},
         {label:'ctx.col.rgb(r, g, b)',value:'ctx.col.rgb(r, g, b)',title:'Returns a #RRGGBB hex color. r, g, b are 0–255.'},
         {label:'ctx.col.rgba(r, g, b, a)',value:'ctx.col.rgba(r, g, b, a)',title:'Returns a #RRGGBBAA hex color. r, g, b are 0–255 and a is 0–1.'},
+        {label:'ctx.selector.length',value:'ctx.selector.length',title:'Number of options of the selector input you are editing (1 to max), or null for any other input type. An Expression on a selector returns the option index from 0 to ctx.selector.length - 1.'},
         {label:'ctx.scriptStart',value:'ctx.scriptStart',title:'performance.now() timestamp in milliseconds when the current ScriptNode started or was called.'},
         {label:'IIFE Lambda',value:'(()=>{ return "code here" })()',title:'A return-valued immediately invoked lambda. Use let inside the IIFE. Every control-flow path must return a value.'},
         {label:'Function IIFE',value:'(function(){ return "code here"; })()',title:'Function-expression form of a return-valued IIFE.'},
@@ -9256,7 +9413,7 @@
     rt.defByName=defByName;
     const allNodeNames=[...new Set(nodes.map(n=>String(n.name||'').trim()).filter(Boolean))];
     const tagNames=[...new Set(nodes.flatMap(n=>component(n,'tag')?.tags||[]).map(tag=>String(tag||'').trim()).filter(Boolean))];
-    rt.shared={allNodes:nodes,allNodeNames,tagNames,folderOptions:[...folderByLabel.keys()],folderByLabel,spriteAssets:state.assets.Sprite||[],audioAssets:[...(state.assets.Audio||[]),...(state.assets.MIDI||[])],midiAssets:state.assets.MIDI||[],joysticksList:joyList,joystickObject};
+    rt.shared={allNodes:nodes,allNodeNames,tagNames,folderOptions:[...folderByLabel.keys()],folderByLabel,spriteAssets:state.assets.Sprite||[],skyBoxNames:sceneSkyBoxes(currentScene()).map(s=>s.name),audioAssets:[...(state.assets.Audio||[]),...(state.assets.MIDI||[])],midiAssets:state.assets.MIDI||[],joysticksList:joyList,joystickObject};
     runtimeBuildExecutionCaches();
   }
 
@@ -9521,7 +9678,7 @@
     runtimeDeleteIdMap(rt.eventScriptsByNode,rawId);
     for(const [from,byOut] of rt.routesByScriptOutput){for(const [out,list] of byOut){const next=list.filter(c=>!deadScripts.has(c.from)&&!deadScripts.has(c.to));if(next.length)byOut.set(out,next);else byOut.delete(out);}if(!byOut.size)rt.routesByScriptOutput.delete(from);}
     rt.timers=(rt.timers||[]).filter(t=>String(t?.nodeId??'')!==id&&!deadScripts.has(String(t?.key??'')));rt.pendingOnLoad=(rt.pendingOnLoad||[]).filter(n=>String(n?.id??'')!==id);
-    delete rt.dynamicScriptsByNode[id];delete rt.dynamicConnectionsByNode[id];delete rt.localVarsByNode[id];delete rt.followTargets[id];delete rt.aiTargets[id];Object.values(rt.followTargets||{}).forEach(v=>{if(v?.targetId===id)v.targetId='';});Object.values(rt.aiTargets||{}).forEach(v=>{if(v?.targetId===id)v.targetId='';});
+    delete rt.dynamicScriptsByNode[id];delete rt.dynamicConnectionsByNode[id];delete rt.localVarsByNode[id];delete rt.followTargets[id];delete rt.moveTargets?.[id];delete rt.shadersByNode?.[id];delete rt.aiTargets[id];Object.values(rt.followTargets||{}).forEach(v=>{if(v?.targetId===id)v.targetId='';});Object.values(rt.aiTargets||{}).forEach(v=>{if(v?.targetId===id)v.targetId='';});
     for(const other of rt.nodeList||[]){
       if(!other||String(other.id||'')===id)continue;
       const jc=component(other,'joints');
@@ -9842,8 +9999,110 @@
     const targetDeg=Math.atan2(face.y,face.x)*180/Math.PI,currentDeg=Number(body.t?.angle?.[0])||0,delta=((targetDeg-currentDeg+540)%360)-180;
     const maxTurn=720,turnAccel=2400,desiredOmega=clamp(delta/Math.max(0.06,dt),-maxTurn,maxTurn),omega=Number(body.omega)||0,od=desiredOmega-omega,step=Math.min(Math.abs(od),turnAccel*Math.max(0,dt));body.omega=omega+(od<0?-step:step);
   }
+  // v47: moveAt / moveTo. Dynamic physics bodies are steered with their velocity (so collisions still work);
+  // every other Node is moved directly. Direction is in degrees: 0 = right, 90 = down (clockwise, like Angle).
+  function updateRuntimeMoveTargets(dt,bodyById){
+    const targets=state.runtime.moveTargets;if(!targets)return;
+    for(const [id,m] of Object.entries(targets)){
+      const b=bodyById.get(id);if(!b||!m){delete targets[id];continue;}
+      if(!runtimeNodeVisible(b.node))continue;
+      const speed=Number(m.speed)||0,dynamic=!!b.physics&&b.physics.body==='Dynamic';
+      const px=Number(b.t?.position?.[0])||0,py=Number(b.t?.position?.[1])||0;
+      let dx,dy,arrived=false;
+      if(m.kind==='to'){
+        const ex=m.x-px,ey=m.y-py,dist=Math.hypot(ex,ey),step=speed*dt;
+        if(dist<=Math.max(step,0.0001)){arrived=true;dx=ex;dy=ey;}
+        else{dx=ex/dist*step;dy=ey/dist*step;}
+      }else{const a=(Number(m.dir)||0)*Math.PI/180;dx=Math.cos(a)*speed*dt;dy=Math.sin(a)*speed*dt;}
+      if(arrived){
+        b.t.position[0]=m.x;b.t.position[1]=m.y;b.vx=0;b.vy=0;delete targets[id];
+        b._shapeDirty=true;b._aabbCache=null;b._aabbCacheKey=null;continue;
+      }
+      if(dynamic&&dt>0){b.vx=dx/dt;b.vy=dy/dt;}
+      else{b.t.position[0]=px+dx;b.t.position[1]=py+dy;b._shapeDirty=true;b._aabbCache=null;b._aabbCacheKey=null;}
+    }
+  }
+  // v47: Shaders (replacePixels, modulatePixels...). A Node's shader list is applied, in order, to its rendered visual.
+  function runtimeShaderColor(value,fallback=[255,255,255,255]){
+    try{const c=parseColor(value||'');return [Math.round(c[0]*255),Math.round(c[1]*255),Math.round(c[2]*255),Math.round((c[3]??1)*255)];}catch{return fallback;}
+  }
+  function runtimeShaderPercent(value,fallback){const n=Number(value);return Math.max(0,Math.min(100,Number.isFinite(n)?n:fallback))/100;}
+  function runtimeApplyShader(data,w,h,shader){
+    const px=data.data,P=shader.params||{},kind=shader.kind;
+    const n=px.length;
+    if(kind==='replacePixels'||kind==='removePixels'){
+      const t=runtimeShaderColor(P['Target Col'],[0,0,0,0]),r=kind==='replacePixels'?runtimeShaderColor(P['Replace With'],[0,0,0,0]):null,tol=Math.max(0,Math.min(255,Number(P.Tolerance)||0));
+      for(let i=0;i<n;i+=4){
+        if(Math.abs(px[i]-t[0])<=tol&&Math.abs(px[i+1]-t[1])<=tol&&Math.abs(px[i+2]-t[2])<=tol&&Math.abs(px[i+3]-t[3])<=tol){
+          if(r){px[i]=r[0];px[i+1]=r[1];px[i+2]=r[2];px[i+3]=r[3];}else px[i+3]=0;
+        }
+      }
+    }else if(kind==='modulatePixels'){
+      const lo=runtimeShaderColor(P.TargetMinColor,[0,0,0,0]),hi=runtimeShaderColor(P.TargetMaxColor,[255,255,255,255]),mod=runtimeShaderColor(P['Modulate Color']),s=runtimeShaderPercent(P.Strength,100);
+      for(let i=0;i<n;i+=4){
+        if(px[i]<lo[0]||px[i]>hi[0]||px[i+1]<lo[1]||px[i+1]>hi[1]||px[i+2]<lo[2]||px[i+2]>hi[2]||px[i+3]<lo[3]||px[i+3]>hi[3])continue;
+        for(let k=0;k<4;k++)px[i+k]=px[i+k]*(1-s)+px[i+k]*mod[k]/255*s;
+      }
+    }else if(kind==='grayscale'){
+      const s=runtimeShaderPercent(P.Amount,100);
+      for(let i=0;i<n;i+=4){const g=px[i]*.299+px[i+1]*.587+px[i+2]*.114;px[i]+=(g-px[i])*s;px[i+1]+=(g-px[i+1])*s;px[i+2]+=(g-px[i+2])*s;}
+    }else if(kind==='invertColors'){
+      const s=runtimeShaderPercent(P.Amount,100);
+      for(let i=0;i<n;i+=4){px[i]+=(255-px[i]*2)*s;px[i+1]+=(255-px[i+1]*2)*s;px[i+2]+=(255-px[i+2]*2)*s;}
+    }else if(kind==='adjustColors'){
+      const bright=(Number(P.Brightness)||0)/100*255,contrast=1+(Number(P.Contrast)||0)/100,sat=1+(Number(P.Saturation)||0)/100,hue=(Number(P['Hue Shift'])||0)*Math.PI/180;
+      const cs=Math.cos(hue),sn=Math.sin(hue);
+      for(let i=0;i<n;i+=4){
+        let r=px[i],g=px[i+1],b=px[i+2];
+        if(hue){const nr=r*(.213+cs*.787-sn*.213)+g*(.715-cs*.715-sn*.715)+b*(.072-cs*.072+sn*.928),ng=r*(.213-cs*.213+sn*.143)+g*(.715+cs*.285+sn*.140)+b*(.072-cs*.072-sn*.283),nb=r*(.213-cs*.213-sn*.787)+g*(.715-cs*.715+sn*.715)+b*(.072+cs*.928+sn*.072);r=nr;g=ng;b=nb;}
+        if(sat!==1){const l=r*.299+g*.587+b*.114;r=l+(r-l)*sat;g=l+(g-l)*sat;b=l+(b-l)*sat;}
+        px[i]=(r-128)*contrast+128+bright;px[i+1]=(g-128)*contrast+128+bright;px[i+2]=(b-128)*contrast+128+bright;
+      }
+    }else if(kind==='posterize'){
+      const levels=Math.max(2,Math.min(256,Math.round(Number(P.Levels)||4))),step=255/(levels-1);
+      for(let i=0;i<n;i+=4){px[i]=Math.round(px[i]/step)*step;px[i+1]=Math.round(px[i+1]/step)*step;px[i+2]=Math.round(px[i+2]/step)*step;}
+    }else if(kind==='pixelate'){
+      const size=Math.max(1,Math.min(256,Math.round(Number(P.Size)||4)));
+      if(size>1){const src=new Uint8ClampedArray(px);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const sx=Math.min(w-1,Math.floor(x/size)*size+(size>>1)),sy=Math.min(h-1,Math.floor(y/size)*size+(size>>1)),si=(sy*w+sx)*4,di=(y*w+x)*4;px[di]=src[si];px[di+1]=src[si+1];px[di+2]=src[si+2];px[di+3]=src[si+3];}}
+    }else if(kind==='outlinePixels'){
+      const c=runtimeShaderColor(P.Color,[0,0,0,255]),width=Math.max(1,Math.min(16,Math.round(Number(P.Width)||1))),src=new Uint8ClampedArray(px);
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const di=(y*w+x)*4;if(src[di+3]>127)continue;
+        let hit=false;
+        for(let oy=-width;oy<=width&&!hit;oy++){const yy=y+oy;if(yy<0||yy>=h)continue;for(let ox=-width;ox<=width;ox++){if(ox*ox+oy*oy>width*width+width)continue;const xx=x+ox;if(xx<0||xx>=w)continue;if(src[(yy*w+xx)*4+3]>127){hit=true;break;}}}
+        if(hit){px[di]=c[0];px[di+1]=c[1];px[di+2]=c[2];px[di+3]=c[3];}
+      }
+    }
+  }
+  function runtimeBuildShaderSurface(node,shaders,probeCtx){
+    const bounds=getNodeVisualBounds(node,probeCtx),pad=2+Math.max(0,...shaders.map(s=>s.kind==='outlinePixels'?Math.min(16,Math.round(Number(s.params?.Width)||1)):0));
+    const w=Math.ceil(bounds.w)+pad*2,h=Math.ceil(bounds.h)+pad*2;
+    if(!(w>0&&h>0)||w*h>16000000)return null;
+    const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const c=canvas.getContext('2d',{willReadFrequently:true});if(!c)return null;
+    drawNodeVisual(c,node,-bounds.minX+pad,-bounds.minY+pad,1,1,0);
+    try{
+      const data=c.getImageData(0,0,w,h);
+      for(const shader of shaders)runtimeApplyShader(data,w,h,shader);
+      c.putImageData(data,0,0);
+    }catch{return null;}
+    return {canvas,x:bounds.minX-pad,y:bounds.minY-pad,w,h};
+  }
+  // Returns true when the Node was drawn through its shaders.
+  function runtimeDrawWithShaders(ctx,b,x,y){
+    const list=state.runtime.shadersByNode?.[b?.node?.id];
+    if(!Array.isArray(list)||!list.length)return false;
+    let key;try{key=`${nodeVisualCacheKey(b.node)}|${nodeVisualSource(b.node)?.src||''}|${JSON.stringify(list)}`;}catch{key=String(Math.random());}
+    let entry=b._shaderCache;
+    if(!entry||entry.key!==key){const built=runtimeBuildShaderSurface(b.node,list,ctx);entry=built?{...built,key}:{key,none:true};b._shaderCache=entry;}
+    if(entry.none)return false;
+    ctx.save();ctx.translate(x,y);ctx.rotate(Number(b.t.angle?.[0]||0)*Math.PI/180);ctx.scale(Number(b.t.scale?.[0])||1,Number(b.t.scale?.[1])||1);
+    ctx.drawImage(entry.canvas,entry.x,entry.y,entry.w,entry.h);ctx.restore();
+    return true;
+  }
   function updateRuntimeMovementControllers(dt){
     const bodyById=state.runtime.bodyById||new Map();
+    updateRuntimeMoveTargets(dt,bodyById);
     Object.entries(state.runtime.followTargets||{}).forEach(([ownerId,info])=>{const owner=bodyById.get(ownerId),target=bodyById.get(info?.targetId);if(!owner||!target||!runtimeNodeVisible(owner.node)||!runtimeNodeVisible(target.node)||!owner.physics)return;const speed=Math.max(0,Number(info.speed)||0),dx=(Number(target.t?.position?.[0])||0)-(Number(owner.t?.position?.[0])||0),dy=(Number(target.t?.position?.[1])||0)-(Number(owner.t?.position?.[1])||0),d=Math.hypot(dx,dy);const desired=d<=Math.max(2,speed*dt)?{x:0,y:0}:{x:dx/d*speed,y:dy/d*speed};const accel=Math.max(120,speed*8);const v=runtimeApproachVelocity(owner,desired,dt,accel);owner.vx=v.x;owner.vy=v.y;if(d>1e-6)runtimeAngleApproach(owner,{x:dx,y:dy},dt);else if(owner.physics.fixedRotation)owner.omega=0;});
     Object.entries(state.runtime.aiTargets||{}).forEach(([ownerId,ai])=>{const owner=bodyById.get(ownerId);if(!owner||!owner.physics)return;const steer=runtimeSteeringForAI(owner,ai,dt,bodyById);if(!steer)return;owner.vx=steer.x;owner.vy=steer.y;if(!owner.physics.fixedRotation&&steer.face)owner.t.angle[0]=Math.atan2(steer.face.y,steer.face.x)*180/Math.PI;});
   }
@@ -9941,7 +10200,7 @@
     rt.mic=mic;
     rt.dynamicScriptsByNode=dynamicScriptsByNode;
     rt.dynamicConnectionsByNode=dynamicConnectionsByNode;
-    rt.followTargets=Object.create(null);
+    rt.followTargets=Object.create(null);rt.moveTargets=Object.create(null);rt.shadersByNode=Object.create(null);
     rt.aiTargets=Object.create(null);
     rt.savedStates=savedStates;
     rt.activeCollisionPairs=new Set();
@@ -10359,11 +10618,16 @@
         const registration={type:spec.type,spec,desc,node,ctx,phase:'initial',slot:null,callIndex:0,stopRequested:false,instance:instanced};
         state.runtime.activeValueTickRegistration=registration;
         state.runtime.activeValueTickSlot=null;
+        // v47: selector inputs expose ctx.selector.length and accept an option index from the Expression.
+        const selectorOptions=spec.type==='selector'?scriptSelectorOptions(desc.sn,spec.entry,node):null;
+        scriptExpressionSelectorLength=selectorOptions?selectorOptions.length:null;
         let value;
         try{value=spec.compiled.fn(ctx,Math,ctx?.scriptHere,RUNTIME_ONTICK_BREAK);}finally{
+          scriptExpressionSelectorLength=null;
           state.runtime.activeValueTickRegistration=previousRegistration;
           state.runtime.activeValueTickSlot=previousLive;
         }
+        if(selectorOptions&&!(value&&typeof value.then==='function'))value=runtimeSelectorExpressionValue(value,selectorOptions);
         const resolvedLiveSlot=instanced?registration.slot:spec.liveSlot;
         if(resolvedLiveSlot){
           const slot=resolvedLiveSlot;
@@ -10375,7 +10639,7 @@
           values[spec.name]=runtimeMakeReactiveValue(slot);
         }else if(value&&typeof value.then==='function'){
           values[spec.name]=spec.entry?.value??spec.fallback;
-          pending.push(Promise.resolve(value).then(resolved=>{values[spec.name]=runtimeValidateExpressionValue(resolved,spec.type);}));
+          pending.push(Promise.resolve(value).then(resolved=>{values[spec.name]=runtimeValidateExpressionValue(selectorOptions?runtimeSelectorExpressionValue(resolved,selectorOptions):resolved,spec.type);}));
         }else{
           values[spec.name]=runtimeValidateExpressionValue(value,spec.type);
         }
@@ -10401,7 +10665,7 @@
     ctx.joystick=joystickObject;
     ctx.allNodes=rt.shared?.allNodes||ctx.allNodes;
     ctx.folderOptions=rt.shared?.folderOptions||ctx.folderOptions;
-    ctx.spriteAssets=rt.shared?.spriteAssets||ctx.spriteAssets;
+    ctx.spriteAssets=rt.shared?.spriteAssets||ctx.spriteAssets;ctx.skyBoxNames=sceneSkyBoxes(rt.scene).map(s=>s.name);
     ctx.audioAssets=rt.shared?.audioAssets||ctx.audioAssets;
     ctx.midiAssets=rt.shared?.midiAssets||ctx.midiAssets;
   }
@@ -11015,6 +11279,7 @@
         rt.timers.push({kind:'timeout',key:actual.id,nodeId:owner.id,at:now+ms,cancellable,inputFrame:rt.frameCounter||0});continue;
       }
       let result;
+      state.runtime.activeScriptId=actual.id;
       try{result=actual.def.func(ctx,actual.values);if(result&&typeof result.then==='function')result=await result;}
       catch(error){report(actual,owner,error);continue;}
       if(ctx?.__terminalScriptId===String(actual.id))return lastResult;
@@ -11059,6 +11324,7 @@
       runtimeFillCompiledValues(actual,owner,ctx);
       try{Object.defineProperty(ctx,'__activeValueSlots',{configurable:true,enumerable:false,writable:true,value:actual.values});}catch{ctx.__activeValueSlots=actual.values;}
       let result;
+      state.runtime.activeScriptId=actual.id;
       try{result=actual.def.func(ctx,actual.values);}
       catch(err){const msg=String(err?.message||err);state.runtime.lastError=msg;runtimeOutput('error',`ScriptNode ${actual.def.name} on ${owner.name}: ${msg}`);continue;}
       if(ctx?.__terminalScriptId===String(actual.id))return lastResult;
@@ -11879,6 +12145,7 @@ function updateRuntimeAnimations(dt){
       if(has('Opacity')){const opacity=Number(v.Opacity);if(Number.isFinite(opacity))c.opacity=clamp(opacity/100,0,1);}
       if(has('Pixelated'))c.pixelated=!!v.Pixelated;
       setAxis('Position X','position',0);setAxis('Position Y','position',1);
+      if(has('Angle')){const angle=Number(v.Angle);if(Number.isFinite(angle))c.angle=angle;}
       setAxis('Size X','size',0,0);setAxis('Size Y','size',1,0);
       setAxis('Texture Size X','textureSize',0,0);setAxis('Texture Size Y','textureSize',1,0);
       const source=has('Source')?v.Source:null;
@@ -11930,6 +12197,40 @@ function updateRuntimeAnimations(dt){
     const applySetProgressBar=v=>runtimeSetComponent(node,'progressbar',c=>Object.keys(v||{}).forEach(k=>{if(v[k]===null||v[k]===undefined)return;const map={'Width':'width','Height':'height','Value':'value','Min':'min','Max':'max','PosX':'positionX','PosY':'positionY','BG Color':'bgCol','Fill Color':'fillCol','TL':'tl','TR':'tr','BR':'br','BL':'bl','Outline Color':'outlineColor','Outline Size':'outlineSize','Direction':'direction'};const d=map[k];if(d==='positionX')c.position[0]=Number(v[k]);else if(d==='positionY')c.position[1]=Number(v[k]);else if(d)c[d]=v[k];if(d==='tl'||d==='tr'||d==='br'||d==='bl')c.cornerRadius[['tl','tr','br','bl'].indexOf(d)]=Number(v[k]);}));
     const applySetCamera=v=>{const c=state.runtime.camera||{};if(v?.Enabled!==null&&v?.Enabled!==undefined)c.enabled=!!v.Enabled;if(v?.PosX!==null&&v?.PosX!==undefined)c.x=Number(v.PosX),c.baseX=c.x;if(v?.PosY!==null&&v?.PosY!==undefined)c.y=Number(v.PosY),c.baseY=c.y;if(v?.Angle!==null&&v?.Angle!==undefined)c.angle=Number(v.Angle),c.baseAngle=c.angle;if(v?.Horizontal!==null&&v?.Horizontal!==undefined)c.horizontal=Number(v.Horizontal);if(v?.Vertical!==null&&v?.Vertical!==undefined)c.vertical=Number(v.Vertical);if(v?.Animation!==null&&v?.Animation!==undefined)c.followAnimation=v.Animation;if(v?.Speed!==null&&v?.Speed!==undefined)c.speed=Number(v.Speed);if(v?.Scale!==null&&v?.Scale!==undefined)c.scale=Math.max(.01,Number(v.Scale));if(v?.['BG Color']!==null&&v?.['BG Color']!==undefined)c.bgColor=v['BG Color'];if(v?.Follow!==null&&v?.Follow!==undefined){const t=runtimeAllNodes().find(({node:n})=>`${n.name} [${n.numericId}]`===String(v.Follow));c.followId=t?.node.id||((String(v.Follow).toLowerCase()==='this')?node?.id:'this');}};
     const applyFollowObject=v=>{const t=runtimeAllNodes().find(({node:n})=>`${n.name} [${n.numericId}]`===String(v?.Target));if(t)state.runtime.followTargets[node.id]={targetId:t.node.id,speed:Math.max(0,Number(v?.Speed)||0)};};
+    const applyMoveAt=(speed,dir)=>{
+      if(!node)return;const rt=state.runtime;rt.moveTargets||=Object.create(null);
+      const s=Number(speed);if(!Number.isFinite(s)||s===0){delete rt.moveTargets[node.id];return;}
+      // 0-360 degrees; anything beyond (361, 720, -90...) wraps around.
+      const d=Number(dir);rt.moveTargets[node.id]={kind:'at',speed:s,dir:((Number.isFinite(d)?d:0)%360+360)%360};
+    };
+    const applyMoveTo=(speed,x,y)=>{
+      if(!node)return;const rt=state.runtime;rt.moveTargets||=Object.create(null);
+      const body=runtimeBodyForNode(node),tx=Number(x),ty=Number(y);
+      rt.moveTargets[node.id]={kind:'to',speed:Math.max(0,Number(speed)||0),x:Number.isFinite(tx)?tx:(Number(body?.t?.position?.[0])||0),y:Number.isFinite(ty)?ty:(Number(body?.t?.position?.[1])||0)};
+    };
+    const applySetShader=(kind,params)=>{
+      if(!node)return;const rt=state.runtime;rt.shadersByNode||=Object.create(null);
+      const list=rt.shadersByNode[node.id]||=[],key=String(rt.activeScriptId||kind),entry={key,kind:String(kind),params:{...(params||{})}};
+      const at=list.findIndex(s=>s.key===key);if(at>=0)list[at]=entry;else list.push(entry);
+    };
+    const applyClearShaders=()=>{if(node&&state.runtime.shadersByNode)delete state.runtime.shadersByNode[node.id];};
+    const applySetSkyBox=v=>{
+      const name=String(v?.['Sky Box']??'').trim();if(!name)return false;
+      const sky=sceneSkyBoxes(state.runtime.scene).find(s=>String(s.name)===name);if(!sky)return false;
+      const has=k=>v&&v[k]!==null&&v[k]!==undefined&&v[k]!=='';
+      const num=(k,f)=>{if(!has(k))return;const n=Number(v[k]);if(Number.isFinite(n))f(n);};
+      const flag=(k,f)=>{if(has(k))f(!!v[k]);};
+      flag('Enabled',b=>{sky.enabled=b;});num('Index',n=>{sky.index=Math.floor(n);});
+      num('Opacity',n=>{sky.opacity=clamp(n,0,100);});num('Strength',n=>{sky.strength=clamp(n,0,100);});
+      if(has('Modulate'))sky.modulate=v.Modulate;
+      num('Scale X',n=>{sky.scaleX=n;});num('Scale Y',n=>{sky.scaleY=n;});
+      flag('Directional Movement',b=>{sky.directionalMovement=b;});num('Direction Deg',n=>{sky.directionDeg=n;});num('Speed',n=>{sky.speed=n;});
+      num('FPS',n=>{sky.moveFps=clamp(n,0,240);});num('Directional Rotation',n=>{sky.rotationSpeed=n;});
+      flag('Rand Rotation',b=>{sky.randomRotation=b;});flag('Rand Position',b=>{sky.randomPosition=b;});flag('Node Indexed',b=>{sky.nodeIndexed=b;});
+      if(has('Sprite')){const asset=(state.assets.Sprite||[]).find(a=>a.name===v.Sprite);if(asset){sky.source='Sprite';sky.sprites=[{id:`sky-sprite-${Date.now()}`,name:asset.name,src:asset.value}];}}
+      normalizeWorldScene(state.runtime.scene);
+      return true;
+    };
     const applyChase=v=>{const t=runtimeAllNodes().find(({node:n})=>`${n.name} [${n.numericId}]`===String(v?.Target));if(t){const old=state.runtime.aiTargets[node.id];const next={...(old||{}),kind:'chase',map:String(v?.Map||''),targetId:t.node.id,speed:Math.max(0,Number(v?.Speed)||0)};if(old&&(old.map!==next.map||old.targetId!==next.targetId||old.speed!==next.speed)){next.path=null;next.pathIndex=0;}state.runtime.aiTargets[node.id]=next;}};
     const applyAvoid=v=>{const t=runtimeAllNodes().find(({node:n})=>`${n.name} [${n.numericId}]`===String(v?.Target));if(t)state.runtime.aiTargets[node.id]={kind:'avoid',map:String(v?.Map||''),targetId:t.node.id,speed:Math.max(0,Number(v?.Speed)||0)};};
     const applySetSubCam=v=>runtimeSetSubCamera(node,{Name:v?.Name,camX:v?.['Cam X'],camY:v?.['Cam Y'],camSizeX:v?.['Cam Size X'],camSizeY:v?.['Cam Size Y'],camAngle:v?.['Cam Angle']});
@@ -11966,7 +12267,7 @@ function updateRuntimeAnimations(dt){
       get joints(){const out={};for(const d of jointDefs())out[d.name]=jointStateOf(d);return out;},
       setJoint:applySetJoint,breakJoint:applyBreakJoint,getJoint:applyGetJoint,
       local:locals,global:globals,server:serverVars,serverClient:(window.UIXNetwork?.getClients?.()||[]),network:window.UIXNetwork||null,scene:sceneVars,sceneVariables:sceneVars,
-      transform:body?.t||component(node,'transform')||{},camera:expressionCameraSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),screen:runtimeExpressionScreenSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),col:expressionColorHelpers,list:{pickRandom:arr=>{const values=Array.isArray(arr)?arr:[];return values.length?values[Math.floor(Math.random()*values.length)]:null;}},velocity,events:state.runtime.events||{key:createRuntimeKeyEventState(),lastKey:''},velocityX:Number(body?.vx)||0,velocityY:Number(body?.vy)||0,angularVelocity:Number(body?.omega||0)*180/Math.PI,angularX:Number(body?.omega||0)*180/Math.PI,text:text||{},input:{get value(){return String(input?.txt??'');},get align(){return input?.align||'Center';},get justify(){return input?.justify||'Left';}},get color_value(){const raw=String(colorInput?.color||'#FFFFFF');try{return rgbaToHex(parseColor(raw)).slice(0,7).toUpperCase();}catch{return raw;}},colorInput:colorInput||{},inputComponent:input||{},sprite:sprite||{},animations:anim?.animations||[],progressBar:progress||{},physics:physics||{},collider:collider||{},get isVisible(){return runtimeNodeVisible(node);},node,scene:state.runtime.scene,sceneList:state.scenes,keybinds:keybindOptions(),inputs:state.runtime.inputs||{},joystick:joy,joysticksList:state.runtime.shared?.joysticksList||[],mic:{get decibel(){return Number(state.runtime.mic?.decibel)||-100;},get speech(){return String(state.runtime.mic?.speech||'');},get active(){return !!state.runtime.mic?.enabled;},get speechActive(){return !!state.runtime.mic?.speechActive;}},startSpeechRecognition:runtimeStartSpeechRecognition,stopSpeechRecognition:runtimeStopSpeechRecognition,allNodes:state.runtime.shared?.allNodes||[],allNodeNames:state.runtime.shared?.allNodeNames||[],tagNames:state.runtime.shared?.tagNames||[],folderOptions:state.runtime.shared?.folderOptions||[],spriteAssets:state.runtime.shared?.spriteAssets||[],audioAssets:state.runtime.shared?.audioAssets||[],midiAssets:state.runtime.shared?.midiAssets||[],
+      transform:body?.t||component(node,'transform')||{},camera:expressionCameraSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),screen:runtimeExpressionScreenSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),col:expressionColorHelpers,selector:{get length(){return scriptExpressionSelectorLength;}},list:{pickRandom:arr=>{const values=Array.isArray(arr)?arr:[];return values.length?values[Math.floor(Math.random()*values.length)]:null;}},velocity,events:state.runtime.events||{key:createRuntimeKeyEventState(),lastKey:''},velocityX:Number(body?.vx)||0,velocityY:Number(body?.vy)||0,angularVelocity:Number(body?.omega||0)*180/Math.PI,angularX:Number(body?.omega||0)*180/Math.PI,text:text||{},input:{get value(){return String(input?.txt??'');},get align(){return input?.align||'Center';},get justify(){return input?.justify||'Left';}},get color_value(){const raw=String(colorInput?.color||'#FFFFFF');try{return rgbaToHex(parseColor(raw)).slice(0,7).toUpperCase();}catch{return raw;}},colorInput:colorInput||{},inputComponent:input||{},sprite:sprite||{},animations:anim?.animations||[],progressBar:progress||{},physics:physics||{},collider:collider||{},get isVisible(){return runtimeNodeVisible(node);},node,scene:state.runtime.scene,sceneList:state.scenes,keybinds:keybindOptions(),inputs:state.runtime.inputs||{},joystick:joy,joysticksList:state.runtime.shared?.joysticksList||[],mic:{get decibel(){return Number(state.runtime.mic?.decibel)||-100;},get speech(){return String(state.runtime.mic?.speech||'');},get active(){return !!state.runtime.mic?.enabled;},get speechActive(){return !!state.runtime.mic?.speechActive;}},startSpeechRecognition:runtimeStartSpeechRecognition,stopSpeechRecognition:runtimeStopSpeechRecognition,allNodes:state.runtime.shared?.allNodes||[],allNodeNames:state.runtime.shared?.allNodeNames||[],tagNames:state.runtime.shared?.tagNames||[],folderOptions:state.runtime.shared?.folderOptions||[],spriteAssets:state.runtime.shared?.spriteAssets||[],audioAssets:state.runtime.shared?.audioAssets||[],midiAssets:state.runtime.shared?.midiAssets||[],
       TouchUpX:Number(state.runtime.inputs?.TouchUpX)||0,TouchUpY:Number(state.runtime.inputs?.TouchUpY)||0,TouchDownX:Number(state.runtime.inputs?.TouchDownX)||0,TouchDownY:Number(state.runtime.inputs?.TouchDownY)||0,TouchMoveX:Number(state.runtime.inputs?.TouchMoveX)||0,TouchMoveY:Number(state.runtime.inputs?.TouchMoveY)||0,
       MouseUpX:Number(state.runtime.inputs?.MouseUpX)||0,MouseUpY:Number(state.runtime.inputs?.MouseUpY)||0,MouseDownX:Number(state.runtime.inputs?.MouseDownX)||0,MouseDownY:Number(state.runtime.inputs?.MouseDownY)||0,MouseMoveX:Number(state.runtime.inputs?.MouseMoveX)||0,MouseMoveY:Number(state.runtime.inputs?.MouseMoveY)||0,
       PointerUpX:Number(state.runtime.inputs?.PointerUpX)||0,PointerUpY:Number(state.runtime.inputs?.PointerUpY)||0,PointerDownX:Number(state.runtime.inputs?.PointerDownX)||0,PointerDownY:Number(state.runtime.inputs?.PointerDownY)||0,PointerMoveX:Number(state.runtime.inputs?.PointerMoveX)||0,PointerMoveY:Number(state.runtime.inputs?.PointerMoveY)||0,PointerId:Number(state.runtime.inputs?.PointerId)||0,PointerType:String(state.runtime.inputs?.PointerType||'mouse'),
@@ -11994,6 +12295,11 @@ function updateRuntimeAnimations(dt){
       setSubCam:(v)=>applySetSubCam(v),
       setCanvas:(v)=>applySetCanvas(v),
       followObject:(label,speed)=>{applyFollowObject({Target:label,Speed:speed});return true;},
+      moveAt:(speed,dir)=>{applyMoveAt(speed,dir);return true;},
+      moveTo:(speed,x,y)=>{applyMoveTo(speed,x,y);return true;},
+      setShader:(kind,params)=>{applySetShader(kind,params);return true;},
+      clearShaders:()=>{applyClearShaders();return true;},
+      setSkyBox:v=>applySetSkyBox(v),
       chase:(mapLabel,label,speed)=>{applyChase({Map:mapLabel,Target:label,Speed:speed});return true;},
       avoid:(mapLabel,label,speed)=>{applyAvoid({Map:mapLabel,Target:label,Speed:speed});return true;},
       destroyObject:()=>{runtimeTerminateCurrentScript(ctx);return runtimeDestroyNode(node);},
@@ -12203,6 +12509,7 @@ function updateRuntimeAnimations(dt){
     const values=runtimeValuesForScript(sn,node);
     try{Object.defineProperty(ctx,'__activeValueSlots',{configurable:true,enumerable:false,writable:true,value:values});}catch{ctx.__activeValueSlots=values;}
     let result;
+    state.runtime.activeScriptId=sn.id;
     try{result=def.func(ctx,values);}catch(err){const msg=String(err?.message||err);state.runtime.lastError=msg;runtimeOutput('error',`ScriptNode ${def.name} on ${node.name}: ${msg}`);return null;}
     if(ctx?.__terminalScriptId===String(sn.id))return result||{};
     if(result&&typeof result.then==='function')return Promise.resolve(result).then(v=>{if(ctx?.__terminalScriptId===String(sn.id))return v;return v;}).catch(err=>{const msg=String(err?.message||err);state.runtime.lastError=msg;runtimeOutput('error',`ScriptNode ${def.name} on ${node.name}: ${msg}`);return null;});
@@ -13165,6 +13472,7 @@ function updateRuntimeAnimations(dt){
         const x=Number(b.t?.position?.[0])||0,y=Number(b.t?.position?.[1])||0,liveRadius=b.node?editorNodeCullRadius(b.node,1,1):0,r=Math.max(1,Number(b.renderRadius)||128,Number(liveRadius)||0)*Math.max(Math.abs(Number(b.t?.scale?.[0])||1),Math.abs(Number(b.t?.scale?.[1])||1));
         const viewRadius=Math.hypot(viewW/2,viewH/2);
         if(Math.hypot(x-(Number(source.x)||0),y-(Number(source.y)||0))>viewRadius+r)continue;
+        if(runtimeDrawWithShaders(ctx,b,x,y))continue;
         let cacheEntry=b._renderCache;if(!cacheEntry&&!runtimeNodeIsAnimated(b.node)){cacheEntry=runtimeBuildStaticVisualCache(b);b._renderCache=cacheEntry;}
         if(cacheEntry){ctx.save();ctx.translate(x,y);ctx.rotate(Number(b.t.angle?.[0]||0)*Math.PI/180);ctx.scale(Number(b.t.scale?.[0])||1,Number(b.t.scale?.[1])||1);ctx.drawImage(cacheEntry.canvas,cacheEntry.x,cacheEntry.y);ctx.restore();}
         else drawNodeVisual(ctx,b.node,x,y,b.t.scale[0],b.t.scale[1],b.t.angle[0]);
@@ -13210,6 +13518,19 @@ function updateRuntimeAnimations(dt){
     }
   }
 
+  function drawRuntimeSkyLayer(ctx,sky,env){
+    if(!sky||sky.enabled===false)return;
+    const {W,H,now,cam,cameraMap,tileMap,ref}=env;
+    if(sky.mode==='Fixed')drawSkyBoxScreenSpace(ctx,sky,W,H,now,null);
+    else if(sky.mode==='Tiled Screen'){
+      const entries=skyBoxResolveEntries(skyBoxAssets(sky),sky,now),first=skyBoxReadyEntry(entries),dims=first?skyBoxTileDimensions(sky,first.raw,ref.w,ref.h):null;
+      drawSkyBoxScreenSpace(ctx,sky,W,H,now,dims?{tileW:dims.w*tileMap.scaleX,tileH:dims.h*tileMap.scaleY,resolved:entries,signature:`runtime:${tileMap.viewW}:${tileMap.viewH}:${tileMap.scaleX}:${tileMap.scaleY}:${W}:${H}`}:null);
+    }else if(sky.mode==='Tile'){
+      const base=cameraReferenceWorldSize(cam);ctx.save();ctx.translate(W/2,H/2);ctx.scale(cameraMap.scaleX,cameraMap.scaleY);ctx.rotate(Number(cam.angle||0)*Math.PI/180);ctx.translate(-Number(cam.x||0),-Number(cam.y||0));
+      const rotation=skyBoxRotationRadians(sky,now);if(rotation){const rx=Number(cam.x)||0,ry=Number(cam.y)||0;ctx.translate(rx,ry);ctx.rotate(rotation);ctx.translate(-rx,-ry);}
+      drawSceneSkyBoxWorldTiles(ctx,sky,{x:Number(cam.x)||0,y:Number(cam.y)||0,viewW:cameraMap.viewW,viewH:cameraMap.viewH,angle:Number(cam.angle||0)*Math.PI/180,referenceW:base.w,referenceH:base.h},now);ctx.restore();
+    }
+  }
   function drawRuntime(){
     const c=$('#runtimeCanvas');if(!c)return;
     const ctx=runtimeRenderContext(c);if(!ctx)return;
@@ -13244,16 +13565,13 @@ function updateRuntimeAnimations(dt){
     // v46: skies are drawn straight onto the main canvas in Index order. The old path rendered them
     // into a second full-screen surface, cleared it every frame, then blitted it (an extra full-screen
     // fill + copy per frame). Source-over compositing is associative, so the output is identical.
+    // v47: Node Indexed Sky Boxes are drawn between the world Nodes by Index (see the Node loop below); every other
+    // Sky Box stays behind everything, in Index order.
+    const skyEnv={W,H,now:runtimeSkyNow,cam,cameraMap,tileMap:runtimeTileMap,ref:runtimeRef};
+    const indexedRuntimeSkies=runtimeSkies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed===true);let indexedRuntimeSkyAt=0;
     for(const sky of runtimeSkies){
-      if(sky?.enabled===false)continue;
-      if(sky.mode==='Fixed')drawSceneSkyBox(ctx,sky,W,H,runtimeSkyNow);
-      else if(sky.mode==='Tiled Screen'){
-        const entries=skyBoxResolveEntries(skyBoxAssets(sky),sky,runtimeSkyNow),first=skyBoxReadyEntry(entries),dims=first?skyBoxTileDimensions(sky,first.raw,runtimeRef.w,runtimeRef.h):null;
-        drawSceneSkyBoxScreenTiles(ctx,sky,W,H,runtimeSkyNow,dims?{tileW:dims.w*runtimeTileMap.scaleX,tileH:dims.h*runtimeTileMap.scaleY,resolved:entries,signature:`runtime:${runtimeTileMap.viewW}:${runtimeTileMap.viewH}:${runtimeTileMap.scaleX}:${runtimeTileMap.scaleY}:${W}:${H}`} : null);
-      }else if(sky.mode==='Tile'){
-        const base=cameraReferenceWorldSize(cam);ctx.save();ctx.translate(W/2,H/2);ctx.scale(cameraMap.scaleX,cameraMap.scaleY);ctx.rotate(Number(cam.angle||0)*Math.PI/180);ctx.translate(-Number(cam.x||0),-Number(cam.y||0));
-        drawSceneSkyBoxWorldTiles(ctx,sky,{x:Number(cam.x)||0,y:Number(cam.y)||0,viewW:cameraMap.viewW,viewH:cameraMap.viewH,angle:Number(cam.angle||0)*Math.PI/180,referenceW:base.w,referenceH:base.h},runtimeSkyNow);ctx.restore();
-      }
+      if(sky?.enabled===false||sky.nodeIndexed===true)continue;
+      drawRuntimeSkyLayer(ctx,sky,skyEnv);
     }
 
     ctx.save();
@@ -13266,6 +13584,8 @@ function updateRuntimeAnimations(dt){
     let bi=0,gi=0;
     while(bi<renderBodies.length||gi<particleGroups.length){
       const b=renderBodies[bi],g=particleGroups[gi],bIndex=b?Number(b.renderIndex||0):Infinity,gIndex=g?Number(g.renderIndex||0):Infinity;
+      const nextRenderIndex=Math.min(bIndex,gIndex);
+      while(indexedRuntimeSkyAt<indexedRuntimeSkies.length&&Number(indexedRuntimeSkies[indexedRuntimeSkyAt].index)<=nextRenderIndex){ctx.save();ctx.setTransform(m.dpr,0,0,m.dpr,0,0);drawRuntimeSkyLayer(ctx,indexedRuntimeSkies[indexedRuntimeSkyAt++],skyEnv);ctx.restore();}
       if(b&&bIndex<=gIndex){
         bi++;if(b.relative==='Screen'||!runtimeNodeVisible(b?.node)||component(b?.node,'canvas'))continue;
         const x=Number(b.t?.position?.[0])||0,y=Number(b.t?.position?.[1])||0,liveRadius=b.node?editorNodeCullRadius(b.node,1,1):0,r=Math.max(1,Number(b.renderRadius)||128,Number(liveRadius)||0)*Math.max(Math.abs(Number(b.t?.scale?.[0])||1),Math.abs(Number(b.t?.scale?.[1])||1));if(Math.hypot(x-Number(cam.x||0),y-Number(cam.y||0))>viewRadius+r)continue;
@@ -13274,6 +13594,7 @@ function updateRuntimeAnimations(dt){
       }else if(g){gi++;drawRuntimeParticleGroup(ctx,g,cam,halfWorldX,halfWorldY);}
       else break;
     }
+    while(indexedRuntimeSkyAt<indexedRuntimeSkies.length){ctx.save();ctx.setTransform(m.dpr,0,0,m.dpr,0,0);drawRuntimeSkyLayer(ctx,indexedRuntimeSkies[indexedRuntimeSkyAt++],skyEnv);ctx.restore();}
     drawRuntimeColliders(ctx);
     drawRuntimeJoints(ctx);
     ctx.restore();
@@ -13281,7 +13602,7 @@ function updateRuntimeAnimations(dt){
     ctx.save();
     if(m.type==='Windowboxing'){ctx.translate(m.offsetX,m.offsetY);ctx.scale(m.scaleX,m.scaleY);}else if(m.type==='Stretch'){ctx.scale(m.scaleX,m.scaleY);}else if(m.type==='Crop'){ctx.translate(m.offsetX,m.offsetY);ctx.scale(m.scaleX,m.scaleY);}else{ctx.scale(m.scaleX,m.scaleY);}
     ctx.translate(m.viewW/2,m.viewH/2);
-    for(const b of renderBodies){if(b.relative!=='Screen'||!runtimeNodeVisible(b?.node)||component(b?.node,'canvas'))continue;const screenPos=runtimeScreenNodePosition(b.node,b.t,m),x=screenPos.x,y=screenPos.y;let cache=b._renderCache;const liveTexture=!!(component(b.node,'sprite')||component(b.node,'input'));if(liveTexture)cache=null;else if(!cache&&!runtimeNodeIsAnimated(b.node)){cache=runtimeBuildStaticVisualCache(b);b._renderCache=cache;}if(cache){ctx.save();ctx.translate(x,y);ctx.rotate(Number(b.t.angle?.[0]||0)*Math.PI/180);ctx.scale(Number(b.t.scale?.[0])||1,Number(b.t.scale?.[1])||1);ctx.drawImage(cache.canvas,cache.x,cache.y);ctx.restore();}else drawNodeVisual(ctx,b.node,x,y,b.t.scale[0],b.t.scale[1],b.t.angle[0]);}
+    for(const b of renderBodies){if(b.relative!=='Screen'||!runtimeNodeVisible(b?.node)||component(b?.node,'canvas'))continue;const screenPos=runtimeScreenNodePosition(b.node,b.t,m),x=screenPos.x,y=screenPos.y;if(runtimeDrawWithShaders(ctx,b,x,y))continue;let cache=b._renderCache;const liveTexture=!!(component(b.node,'sprite')||component(b.node,'input'));if(liveTexture)cache=null;else if(!cache&&!runtimeNodeIsAnimated(b.node)){cache=runtimeBuildStaticVisualCache(b);b._renderCache=cache;}if(cache){ctx.save();ctx.translate(x,y);ctx.rotate(Number(b.t.angle?.[0]||0)*Math.PI/180);ctx.scale(Number(b.t.scale?.[0])||1,Number(b.t.scale?.[1])||1);ctx.drawImage(cache.canvas,cache.x,cache.y);ctx.restore();}else drawNodeVisual(ctx,b.node,x,y,b.t.scale[0],b.t.scale[1],b.t.angle[0]);}
     ctx.restore();
 
     // Screen-space UI uses the logical screen box. Smart Camera expands/contracts
