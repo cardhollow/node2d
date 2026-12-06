@@ -1,5 +1,125 @@
 [
   {
+    "title": "Version 47.0.0",
+    "items": [
+      {
+        "id": "v47-0-0-sky-fps",
+        "subtitle": "Sky Box FPS",
+        "contents": "Directional movement/rotation can step at a set FPS (0 = every frame)."
+      },
+      {
+        "id": "v47-0-0-sky-rand",
+        "subtitle": "Rand Position",
+        "contents": "Tiled Sky Boxes can randomise tile positions."
+      },
+      {
+        "id": "v47-0-0-sky-rot",
+        "subtitle": "Directional Rotation",
+        "contents": "Signed rotation speed for Sky Boxes."
+      },
+      {
+        "id": "v47-0-0-sky-indexed",
+        "subtitle": "Node Indexed Sky Box",
+        "contents": "Sky Boxes can interleave with Nodes by Index."
+      },
+      {
+        "id": "v47-0-0-comments",
+        "subtitle": "ScriptNode comments",
+        "contents": "Label + comment via context menu, saved in NDC."
+      },
+      {
+        "id": "v47-0-0-shaders",
+        "subtitle": "Shaders group",
+        "contents": "Ten shader ScriptNodes incl. replacePixels and modulatePixels."
+      },
+      {
+        "id": "v47-0-0-int",
+        "subtitle": "int inputs",
+        "contents": "num inputs replaced with int."
+      },
+      {
+        "id": "v47-0-0-selector",
+        "subtitle": "Selector Expression",
+        "contents": "(Empty) and Expression for selectors, plus ctx.selector.length."
+      },
+      {
+        "id": "v47-0-0-sort",
+        "subtitle": "Library sort",
+        "contents": "Defaults to Name."
+      },
+      {
+        "id": "v47-0-0-move",
+        "subtitle": "moveAt / moveTo",
+        "contents": "New movement ScriptNodes."
+      },
+      {
+        "id": "v47-0-0-angle",
+        "subtitle": "Sprite Angle",
+        "contents": "Angle in Sprite Component and setSprite."
+      },
+      {
+        "id": "v47-0-0-setskybox",
+        "subtitle": "setSkyBox",
+        "contents": "New ScriptNode."
+      }
+    ]
+  },
+  {
+    "title": "Version 46.1.0",
+    "items": [
+      {
+        "id": "v46-1-0-onsceneload",
+        "subtitle": "onSceneLoad event",
+        "contents": "New ScriptNode event onSceneLoad. It fires once when the current Scene loads (Play, Rerun or a Scene change), after every Node's onLoad, and never for Nodes created later with Create Object."
+      },
+      {
+        "id": "v46-1-0-ai-performance",
+        "subtitle": "Faster chase AI",
+        "contents": "Chase pathfinding does far less work per frame with identical results, which removes most of the lag in games with chasing enemies on low-end phones."
+      },
+      {
+        "id": "v46-1-0-ui",
+        "subtitle": "Short-screen UI fixes",
+        "contents": "Fixed the Selection and Components panels collapsing into tiny stacked strips on narrow or short screens (which broke the Sky Box inspector) and fixed the Import NDC dialog and other dialog bodies clipping text on short screens."
+      }
+    ]
+  },
+  {
+    "title": "Version 46.0.0",
+    "items": [
+      {
+        "id": "v46-0-0-performance",
+        "subtitle": "Performance for low-end phones",
+        "contents": "Large speed-up for any game, especially on 4 GB phones. Fixed a freeze caused by tiled Sky Boxes rebuilding their background canvases on every frame, stopped text and buttons from being re-rendered every frame when a script sets the same value or only moves them, removed an extra full-screen sky surface from every frame, avoided repeated layout reads and per-tile measurements, and added adaptive resolution plus a frame-time budget so a slow device lowers render quality instead of freezing."
+      }
+    ]
+  },
+  {
+    "title": "Version 45.1.0",
+    "items": [
+      {
+        "id": "v45-1-0-joint-control",
+        "subtitle": "Joint names and ScriptNode control",
+        "contents": "Joints now have a Name (unique per Node), an Enabled switch, a Break Force and, for Revolute joints, a Target Angle. New ScriptNodes: setJoint (change motors, limits, springs, anchors and more at runtime; anchors and angles move smoothly), breakJoint, and getJoint (branch on broken / enabled / angle / speed / load). Expressions can read ctx.joints[\"Name\"]. Joints that exceed their Break Force snap on their own."
+      }
+    ]
+  },
+  {
+    "title": "Version 45.0.0",
+    "items": [
+      {
+        "id": "v45-0-0-joint-fixes",
+        "subtitle": "Joint physics fixes",
+        "contents": "Fixed several causes of jointed bodies going crazy: Weld joints no longer twist apart, Weld/Prismatic/Distance/Rope/Pulley joints now use their Anchors from the first frame, joints can no longer teleport bodies large distances in one step, the Wheel spring is now stable at any Frequency and actually uses the Frequency you set, and jointed scenes get extra solver passes. Weld and Prismatic joints with Reference Angle 0 keep the pose the Nodes had when the game started."
+      },
+      {
+        "id": "v45-0-0-joint-features",
+        "subtitle": "Joint limits, motors and Match Anchors",
+        "contents": "Revolute joints gain Enable Limit (lower/upper angle relative to the starting pose), Friction Torque, a Return Spring and a Motor. Wheel joints gain a Motor so cars can drive. New joints start with their pivot between the two Nodes, and a Match Anchors button puts Anchor B on Anchor A so the joint starts with no error. Tip for ragdolls: give every body part the same Collision Filter number, set Anchor A to the pivot (hip, shoulder, neck), press Match Anchors, then add limits and some Friction Torque."
+      }
+    ]
+  },
+  {
     "title": "Version 44.2.1",
     "items": [
       {
