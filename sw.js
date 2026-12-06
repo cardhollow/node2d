@@ -1,4 +1,4 @@
-const CACHE_NAME='uix-node2d-v46-1-0-performance';
+const CACHE_NAME='uix-node2d-v47-0-0-features';
 const ROOT=new URL('./',self.location.href);
 const EXTRA_FILES=['help/index.html','help/help.json','updates/index.html','updates/changes.json'];
 const STATIC_ASSETS=[

@@ -1893,3 +1893,22 @@ html:fullscreen::backdrop,body:fullscreen::backdrop,#appShell:fullscreen::backdr
   .modal-actions{padding:7px 12px;}
   .modal .btn{height:28px;min-width:64px;}
 }
+
+/* ---- v47: Shaders group ---- */
+.script-node-card.script-group-shaders{border-color:#8a5bc7;}
+.script-node-card.script-group-shaders .script-node-title{color:#b98aff;}
+.script-inspector-row.script-group-shaders .script-inspector-name,.library-node.script-group-shaders{color:#b98aff!important;}
+
+/* ---- v47: ScriptNode comments ---- */
+.script-node-card{position:relative;}
+.script-node-comment-label{position:absolute;left:6px;bottom:calc(100% - 1px);max-width:calc(100% - 12px);height:17px;padding:0 7px;border:1px solid #5a5a5a;border-bottom:0;border-radius:5px 5px 0 0;background:#333;color:#cfcfcf;font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default;z-index:2;}
+.script-node-comment-label.has-comment{cursor:pointer;color:#ffe08a;border-color:#7a6a3a;background:#3a3526;}
+.script-node-comment-label.has-comment:hover{background:#4a432d;}
+.script-comment-popover{position:fixed;z-index:2147483645;width:min(300px,calc(100vw - 16px));max-height:min(320px,60vh);overflow:auto;padding:9px 11px;border:1px solid #6a5f3a;border-radius:7px;background:#2c2a22;color:#ececec;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:12px;}
+.script-comment-popover-label{font-weight:700;color:#ffe08a;margin-bottom:5px;word-break:break-word;}
+.script-comment-popover-text{white-space:pre-wrap;word-break:break-word;line-height:1.45;user-select:text;}
+.script-comment-modal{max-width:460px;}
+.script-comment-body{display:flex;flex-direction:column;gap:10px;padding:13px 14px;}
+.script-comment-field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#aaa;}
+.script-comment-field input,.script-comment-field textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #4c4c4c;border-radius:5px;background:#202020;color:#eee;font:inherit;font-size:12px;resize:vertical;}
+.script-comment-modal .modal-actions .remove{margin-right:auto;}
