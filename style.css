@@ -1862,3 +1862,34 @@ html:fullscreen::backdrop,body:fullscreen::backdrop,#appShell:fullscreen::backdr
   .uix-audio-main.side-open .uix-audio-side{transform:none;}
   .uix-audio-card{padding:8px;gap:6px;}
 }
+
+/* ===== v46: short-screen / narrow-container layout fixes ===== */
+/* 1. At <=760px the mobile overlay layout (position:absolute, full height) was overridden by a later
+      position:relative!important, which stacked Selection and Components into ~60px slivers. Restore it. */
+@media (max-width:760px){
+  .editor-body>.inspector-dock>.selection-panel,
+  .editor-body>.inspector-dock>.component-panel{position:absolute!important;top:0!important;bottom:0!important;max-width:82vw!important;z-index:40!important;}
+  .editor-body>.inspector-dock>.selection-panel{left:0!important;right:auto!important;}
+  .editor-body>.inspector-dock>.component-panel{right:0!important;left:auto!important;}
+}
+/* 2. .modal-body had no styles anywhere: no padding, no scrolling, so text touched the edges and was clipped
+      by .modal{overflow:hidden} on short screens. */
+.modal>.modal-body{padding:12px 14px;min-height:0;max-height:calc(100dvh - 130px);overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overflow-wrap:anywhere;box-sizing:border-box;}
+.modal>.modal-body>p{margin:0 0 8px;line-height:1.45;}
+.modal>.modal-body>p:last-child{margin-bottom:0;}
+.modal-header>div:first-child{min-width:0;}
+.modal-header h3,.modal-header p{overflow-wrap:anywhere;}
+.modal-actions{flex-wrap:wrap;}
+.modal-actions .btn{flex:0 1 auto;}
+.ndc-import-modal:not([hidden]){display:flex;flex-direction:column;}
+.ndc-import-modal>.modal-header,.ndc-import-modal>.modal-actions{flex:0 0 auto;}
+.ndc-import-modal>.modal-body{flex:1 1 auto;max-height:none;}
+.ndc-transfer-modal:not([hidden]){display:flex;flex-direction:column;}
+.ndc-transfer-modal>.ndc-transfer-body{min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overflow-wrap:anywhere;}
+@media (max-height:420px){
+  .modal-header{min-height:0;padding:7px 12px;}
+  .modal-header p{margin-top:2px;}
+  .modal>.modal-body{padding:8px 12px;}
+  .modal-actions{padding:7px 12px;}
+  .modal .btn{height:28px;min-width:64px;}
+}

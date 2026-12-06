@@ -1,6 +1,24 @@
 # Node2D
 
-Node2D is a browser-based 2D game engine and visual editor by CardHollow (v44.2.1). Build games with Scenes, Nodes, Components, visual ScriptNodes, assets, cameras, audio, MIDI, runtime testing, and web export.
+Node2D is a browser-based 2D game engine and visual editor by CardHollow (v46.1.0). Build games with Scenes, Nodes, Components, visual ScriptNodes, assets, cameras, audio, MIDI, runtime testing, and web export.
+
+## Version 46.1.0
+
+- **New ScriptNode event `onSceneLoad`.** Fires once when the current Scene loads (Play, Rerun, or a Scene change), after every Node's `onLoad`. It never fires for Nodes created later with Create Object.
+- **AI chase pathfinding is much cheaper.** Allocation-free polygon distance, bounding-box rejection for obstacle tests, a binary-heap A*, a numeric obstacle signature and a single obstacle-list walk per step. Paths are identical to v46.0.0 (verified against the old code on 1,500 random obstacle layouts). Games with chasing enemies (e.g. Hollow Hall) run far faster on low-end phones.
+- **Adaptive resolution actually engages now.** In 46.0.0 it was fed a clamped frame time and ignored slow frames; it now reacts within about a third of a second on a struggling device and stays at full resolution on a fast one.
+- **Short-screen layout fixes.** At 760px wide or less the Selection and Components panels were stacked in ~60px slivers (a later `position:relative!important` overrode the mobile overlay layout), which made the Sky Box inspector and every other Component panel unusable. They are full-height overlays again.
+- **Import NDC dialog and all `.modal-body` dialogs.** `.modal-body` had no styles: no padding, no scrolling, and text was clipped on short screens. Bodies now pad, wrap long text and scroll; headers and action rows wrap; modals compact themselves on screens under 420px tall.
+
+## Version 46.0.0 — Performance release for low-end phones
+
+Engine-wide rendering and runtime optimizations; no game needs to be edited to benefit.
+
+- **Tiled Sky Box freeze fixed.** World-tiled Sky Boxes cached at most 20 background chunks while a large view needed more, so every chunk was evicted and rebuilt on every frame (thousands of canvas allocations per second, causing multi-second freezes and heavy memory pressure on 4 GB devices). The cache now sizes itself to the visible set within a memory budget, falls back to direct drawing if it would exceed it, and no longer pads the visible area by a whole extra tile on each side.
+- **Per-frame bitmap rebuilds removed.** `setText`/`setSprite`-style ScriptNodes that wrote identical values every frame, and `setTransform` (which only moves a Node), discarded the Node's cached bitmap, so every text label and button was re-rendered into a new canvas each frame. Unchanged values now do nothing, and moving a Node no longer invalidates its cache.
+- **Cheaper draw path.** Sky Boxes draw straight onto the main canvas (no second full-screen surface cleared and copied each frame); sprite smoothing state, background CSS and screen-size layout reads are only touched when they change; sky tile padding is computed once per draw instead of once per tile.
+- **Adaptive resolution.** If the device cannot hold ~45 FPS the game renders fewer pixels (down to 50%, stretched by CSS) and restores resolution when there is headroom.
+- **No catch-up spiral.** A slow frame no longer triggers extra simulation steps that make the next frame slower; the simulation stays within a per-frame time budget.
 
 ## Version 44.2.0 — Audio Editor and Sprite Editor tools
 
