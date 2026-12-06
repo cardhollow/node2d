@@ -1514,7 +1514,8 @@
     if(!state.game.mic.speechLanguage)state.game.mic.speechLanguage='en-US';
     state.game.mic.continuous=state.game.mic.continuous!==false;
     state.game.mic.interimResults=state.game.mic.interimResults!==false;
-    new Set(scriptNodes.map(n=>n.require).filter(Boolean)).forEach(req=>{if(typeof state.game.requirements[req]!=='boolean')state.game.requirements[req]=false;});
+    if(ensureGameSettings._reqLen!==scriptNodes.length){ensureGameSettings._reqLen=scriptNodes.length;ensureGameSettings._reqNames=[...new Set(scriptNodes.map(n=>n.require).filter(Boolean))];}
+    for(const req of ensureGameSettings._reqNames){if(typeof state.game.requirements[req]!=='boolean')state.game.requirements[req]=false;}
     return state.game;
   }
   function scriptRequirementEnabled(def){ensureGameSettings();return !def?.require||state.game.requirements?.[def.require]===true;}
@@ -2660,9 +2661,14 @@
     return allNodes().filter(x=>x.node?.type==='node'&&x.node!==node).map(x=>({label:`${x.node.name||'Node'} [${x.node.numericId}]`,value:x.node.id}));
   }
   const JOINT_TYPE_LABELS={Distance:'Distance Joint',Rope:'Rope Joint',Revolute:'Revolute Joint',Prismatic:'Prismatic Joint',Weld:'Weld Joint',Wheel:'Wheel Joint',Motor:'Motor Joint',Gear:'Gear Joint',Pulley:'Pulley Joint',Friction:'Friction Joint'};
+  function uniqueJointName(list,base){
+    const used=new Set((list||[]).map(j=>String(j?.name||'').toLowerCase()));let n=(list||[]).length+1,name=base||`Joint ${n}`;
+    if(!base)while(used.has(name.toLowerCase()))name=`Joint ${++n}`;else{let k=2,t=name;while(used.has(t.toLowerCase()))t=`${name} ${k++}`;name=t;}
+    return name;
+  }
   function makeJoint(type){
     const id=`joint-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
-    return {id,type,object:'',overridePhysics:false,anchorA:[0,0],anchorB:[0,0],parent:[0,0],child:[0,0],axis:[1,0],target:[0,0],groundA:[-100,0],groundB:[100,0],linearOffset:[0,0],joint1:'',joint2:'',distance:100,maxLength:100,ratio:1,constant:0,referenceAngle:0,angularOffset:0,dampingRatio:.1,frequency:5,maxForce:1000,maxTorque:1000,correctionFactor:.3};
+    return {id,type,object:'',overridePhysics:false,anchorA:[0,0],anchorB:[0,0],parent:[0,0],child:[0,0],axis:[1,0],target:[0,0],groundA:[-100,0],groundB:[100,0],linearOffset:[0,0],joint1:'',joint2:'',distance:100,maxLength:100,ratio:1,constant:0,referenceAngle:0,angularOffset:0,dampingRatio:.1,frequency:5,maxForce:1000,maxTorque:1000,correctionFactor:.3,enableLimit:false,lowerAngle:-45,upperAngle:45,enableMotor:false,motorSpeed:0,maxMotorTorque:50000,frictionTorque:0,angularFrequency:0,angularDamping:.5,targetAngle:0,breakForce:0,enabled:true,name:''};
   }
   function ensureJointAtNode(node,index,template){
     if(!node)return null;
@@ -2686,7 +2692,7 @@
       let c=component(node,'joints');
       if(!c){c=createComponent('joints');node.components=Array.isArray(node.components)?node.components:[];node.components.push(c);normalizeNode(node);}
       c.joints=Array.isArray(c.joints)?c.joints:[];
-      c.joints.push(cloneComponentClipboardValue(template));
+      {const nj=cloneComponentClipboardValue(template);nj.name=uniqueJointName(c.joints);c.joints.push(nj);}
     });
     renderSelectionTree();renderComponentPanel();drawWorkplace();
     status(`${JOINT_TYPE_LABELS[type]||type} added to ${ctx.nodes.length} selected Nodes`);
@@ -2719,20 +2725,38 @@
     status(`Joint removed from ${removed} selected Nodes`);
     return true;
   }
+  // Put Anchor B (in the Object's local space) on the same world point as Anchor A, so the joint starts with zero error.
+  function matchJointAnchors(node,joint){
+    const target=allNodes().find(x=>x.node?.id===joint.object)?.node;if(!target)return false;
+    const revolute=joint.type==='Revolute',keyA=revolute?'parent':'anchorA',keyB=revolute?'child':'anchorB';
+    const w=jointWorldAnchor(node,joint[keyA]||[0,0]),base=editorNodeWorldPosition(target),t=nodeEffectiveTransform(target)||{angle:[0]};
+    const a=-(Number(t.angle?.[0])||0)*Math.PI/180,dx=w.x-base.x,dy=w.y-base.y,c=Math.cos(a),sn=Math.sin(a);
+    joint[keyB]=[Math.round((dx*c-dy*sn)*100)/100,Math.round((dx*sn+dy*c)*100)/100];
+    return true;
+  }
+  // A brand-new joint has both anchors at [0,0], which would glue the two Nodes' centres together. Start it at the midpoint instead.
+  function autoPlaceJointPivot(node,joint,targetNode){
+    const revolute=joint.type==='Revolute',keyA=revolute?'parent':'anchorA',keyB=revolute?'child':'anchorB';
+    const zero=v=>!v||(!Number(v[0])&&!Number(v[1]));if(!zero(joint[keyA])||!zero(joint[keyB]))return false;
+    if(['Gear','Friction','Motor','Pulley','Distance','Rope'].includes(joint.type))return false;
+    const pa=editorNodeWorldPosition(node),pb=editorNodeWorldPosition(targetNode),mid={x:(pa.x+pb.x)/2,y:(pa.y+pb.y)/2};
+    const loc=(n,p)=>{const t=nodeEffectiveTransform(n)||{angle:[0]},b=editorNodeWorldPosition(n),a=-(Number(t.angle?.[0])||0)*Math.PI/180,dx=p.x-b.x,dy=p.y-b.y;return[Math.round((dx*Math.cos(a)-dy*Math.sin(a))*100)/100,Math.round((dx*Math.sin(a)+dy*Math.cos(a))*100)/100];};
+    joint[keyA]=loc(node,mid);joint[keyB]=loc(targetNode,mid);return true;
+  }
   function renderJointsRows(node, comp){
     comp.joints=Array.isArray(comp.joints)?comp.joints:[];
     const rows=[];
     const addRow=document.createElement('div');addRow.className='joint-add-row';
     const addLabel=document.createElement('div');addLabel.className='property-label';addLabel.textContent='Add Joint';
     const addButton=document.createElement('button');addButton.type='button';addButton.className='script-button joint-add-button';addButton.textContent='Add Joint';
-    addButton.addEventListener('click',e=>{e.stopPropagation();const r=addButton.getBoundingClientRect();showContextMenu(Object.entries(JOINT_TYPE_LABELS).map(([type,label])=>({label,icon:'swap',action:()=>{if(multiAddJoint(type))return;pushHistory(`Add ${label}`);comp.joints.push(makeJoint(type));renderComponentPanel();drawWorkplace();}})),r.left,r.bottom+4);});
+    addButton.addEventListener('click',e=>{e.stopPropagation();const r=addButton.getBoundingClientRect();showContextMenu(Object.entries(JOINT_TYPE_LABELS).map(([type,label])=>({label,icon:'swap',action:()=>{if(multiAddJoint(type))return;pushHistory(`Add ${label}`);{const nj=makeJoint(type);nj.name=uniqueJointName(comp.joints);comp.joints.push(nj);}renderComponentPanel();drawWorkplace();}})),r.left,r.bottom+4);});
     addRow.append(addLabel,addButton);rows.push(addRow);
     const opts=jointNodeOptions(node),objectLabelFor=joint=>opts.find(o=>o.value===String(joint.object||''))?.label||'Select Node';
     comp.joints.forEach((joint,index)=>{
       const card=document.createElement('section');card.className='joint-editor-card';card.dataset.jointId=String(joint.id||'');
       const head=document.createElement('div');head.className='joint-editor-head';const titleWrap=document.createElement('div');titleWrap.className='joint-editor-title-wrap';
-      const title=document.createElement('strong');title.textContent=JOINT_TYPE_LABELS[joint.type]||`${joint.type} Joint`;
-      const subtitle=document.createElement('span');subtitle.textContent=`#${index+1} · ${objectLabelFor(joint)}`;titleWrap.append(title,subtitle);
+      const title=document.createElement('strong');title.textContent=joint.name||`Joint ${index+1}`;
+      const subtitle=document.createElement('span');subtitle.textContent=`${JOINT_TYPE_LABELS[joint.type]||joint.type} · ${objectLabelFor(joint)}`;titleWrap.append(title,subtitle);
       const menuBtn=document.createElement('button');menuBtn.type='button';menuBtn.className='joint-menu-button';UIXIcons.set(menuBtn,'dots');menuBtn.title='Joint actions';
       menuBtn.addEventListener('click',e=>{e.stopPropagation();const r=menuBtn.getBoundingClientRect();showContextMenu([
         {label:'Change Joint Type',icon:'swap',action:()=>{const rr=menuBtn.getBoundingClientRect();showContextMenu(Object.entries(JOINT_TYPE_LABELS).map(([type,label])=>({label,icon:'swap',action:()=>{if(multiEditJoint(index,'Change Joint Type',j=>{j.type=type}))return;pushHistory('Change Joint Type');joint.type=type;renderComponentPanel();drawWorkplace();}})),rr.left,rr.bottom+4);}},
@@ -2740,10 +2764,16 @@
         {label:'Delete Joint',icon:'delete',action:()=>{askConfirm('Delete Joint',`Delete ${JOINT_TYPE_LABELS[joint.type]||'Joint'} #${index+1}?`,()=>{if(multiDeleteJoint(index,'Delete Joint'))return;pushHistory('Delete Joint');comp.joints.splice(index,1);renderComponentPanel();drawWorkplace();},'Delete');}}
       ],r.left,r.bottom+4);});
       head.append(titleWrap,menuBtn);card.append(head);
+      card.append(field('Name',joint.name||'','text',v=>{
+        let next=String(v??'').trim().slice(0,48)||`Joint ${index+1}`;const taken=new Set(comp.joints.filter(x=>x!==joint).map(x=>String(x.name||'').toLowerCase()));
+        let k=2,t=next;while(taken.has(t.toLowerCase()))t=`${next} ${k++}`;
+        if(t===joint.name)return;pushHistory('Rename Joint');joint.name=t;renderComponentPanel();
+      }));
+      card.append(checkboxField('Enabled',joint.enabled!==false,v=>{joint.enabled=!!v;drawWorkplace();}));
       const overrideRow=checkboxField('Override Physics',!!joint.overridePhysics,v=>{if(multiEditJoint(index,'Override Joint Physics',j=>{j.overridePhysics=!!v;}))return;joint.overridePhysics=!!v;drawWorkplace();});card.append(overrideRow);
       const objectWrap=document.createElement('div');objectWrap.className='joint-object-row';const objectLabel=document.createElement('span');objectLabel.className='property-label';objectLabel.textContent='Object';const objectControl=document.createElement('div');objectControl.className='joint-object-control';
       const objectButton=document.createElement('button');objectButton.type='button';objectButton.className='script-button joint-object-button';objectButton.textContent=objectLabelFor(joint);
-      objectButton.addEventListener('click',e=>{e.stopPropagation();const r=objectButton.getBoundingClientRect();const items=opts.length?opts.map(o=>({label:o.label,icon:'tag',action:()=>{if(multiEditJoint(index,'Set Joint Object',j=>{j.object=o.value;}))return;pushHistory('Set Joint Object');joint.object=o.value;if(joint.type==='Pulley'&&!joint.constant){const target=allNodes().find(x=>x.node?.id===o.value)?.node;const pa=jointWorldAnchor(node,joint.anchorA||[0,0]),pb=target?jointWorldAnchor(target,joint.anchorB||[0,0]):{x:0,y:0};const ga=joint.groundA||[-100,0],gb=joint.groundB||[100,0];joint.constant=Math.hypot(pa.x-ga[0],pa.y-ga[1])+(Number(joint.ratio)||1)*Math.hypot(pb.x-gb[0],pb.y-gb[1]);}renderComponentPanel();drawWorkplace();}})):[{label:'No other Nodes available',icon:'circle',disabled:true}];showContextMenu(items,r.left,r.bottom+4);});
+      objectButton.addEventListener('click',e=>{e.stopPropagation();const r=objectButton.getBoundingClientRect();const items=opts.length?opts.map(o=>({label:o.label,icon:'tag',action:()=>{if(multiEditJoint(index,'Set Joint Object',j=>{j.object=o.value;}))return;pushHistory('Set Joint Object');joint.object=o.value;{const tn=allNodes().find(x=>x.node?.id===o.value)?.node;if(tn&&autoPlaceJointPivot(node,joint,tn))status('Pivot placed between the two Nodes — adjust Anchor A, then press Match Anchors');}if(joint.type==='Pulley'&&!joint.constant){const target=allNodes().find(x=>x.node?.id===o.value)?.node;const pa=jointWorldAnchor(node,joint.anchorA||[0,0]),pb=target?jointWorldAnchor(target,joint.anchorB||[0,0]):{x:0,y:0};const ga=joint.groundA||[-100,0],gb=joint.groundB||[100,0];joint.constant=Math.hypot(pa.x-ga[0],pa.y-ga[1])+(Number(joint.ratio)||1)*Math.hypot(pb.x-gb[0],pb.y-gb[1]);}renderComponentPanel();drawWorkplace();}})):[{label:'No other Nodes available',icon:'circle',disabled:true}];showContextMenu(items,r.left,r.bottom+4);});
       objectControl.append(objectButton);objectWrap.append(objectLabel,objectControl);card.append(objectWrap);
       const fields=document.createElement('div');fields.className='joint-fields-grid';
       const pushVector=(label,key)=>{fields.append(axisVectorField(label,joint[key]||[0,0],(x,y)=>{joint[key]=[Number(x)||0,Number(y)||0];if(joint.type==='Pulley')joint.constant=0;drawWorkplace();}));};
@@ -2759,6 +2789,25 @@
       else if(type==='Gear'){scalar('Ratio','ratio',{step:'0.01'});scalar('Reference Angle','referenceAngle',{step:'0.1'});}
       else if(type==='Pulley'){pushVector('Anchor A','anchorA');pushVector('Anchor B','anchorB');pushVector('Ground A','groundA');pushVector('Ground B','groundB');scalar('Ratio','ratio',{step:'0.01'});scalar('Constant','constant',{min:0});}
       else if(type==='Friction'){scalar('Max Force','maxForce',{min:0});scalar('Max Torque','maxTorque',{min:0});}
+      if(type==='Revolute'||type==='Wheel'){
+        const ck=(label,key,after)=>{fields.append(checkboxField(label,!!joint[key],v=>{joint[key]=!!v;if(after)renderComponentPanel();drawWorkplace();}));};
+        if(type==='Revolute'){
+          ck('Enable Limit','enableLimit',true);
+          if(joint.enableLimit){scalar('Lower Angle','lowerAngle',{step:'1',min:-180,max:180});scalar('Upper Angle','upperAngle',{step:'1',min:-180,max:180});}
+          scalar('Friction Torque','frictionTorque',{min:0,step:'100'});
+          scalar('Return Spring','angularFrequency',{min:0,step:'0.1'});
+          if(Number(joint.angularFrequency)>0)scalar('Return Damp','angularDamping',{min:0,step:'0.1'});
+        }
+        ck('Enable Motor','enableMotor',true);
+        if(joint.enableMotor){scalar('Motor Speed','motorSpeed',{step:'10'});scalar('Motor Torque','maxMotorTorque',{min:0,step:'1000'});}
+      }
+      if(type!=='Gear'&&type!=='Friction'&&type!=='Motor'){
+        const matchBtn=document.createElement('button');matchBtn.type='button';matchBtn.className='script-button joint-match-button';matchBtn.textContent='Match Anchors';matchBtn.title='Move Anchor B so both anchors sit on the same point in the scene right now. Use this after setting Anchor A to the pivot (hip, shoulder, axle…).';
+        matchBtn.addEventListener('click',e=>{e.stopPropagation();if(!joint.object){status('Pick an Object first');return;}pushHistory('Match Joint Anchors');if(matchJointAnchors(node,joint)){renderComponentPanel();drawWorkplace();status('Anchor B moved onto Anchor A');}});
+        fields.append(matchBtn);
+      }
+      if(type!=='Gear'&&type!=='Friction'&&type!=='Motor'&&type!=='Pulley')scalar('Break Force','breakForce',{min:0,step:'100'});
+      if(type==='Revolute')scalar('Target Angle','targetAngle',{step:'5'});
       card.append(fields);rows.push(card);
     });
     return rows;
@@ -4335,8 +4384,8 @@
     const logicalScale=Math.max(.01,scale/dpr);
     return 2/logicalScale;
   }
-  function drawSkyBoxTileCell(ctx,img,x,y,w,h,sky,renderMode,turns=0){
-    const pad=skyBoxGapPadding(ctx,sky),closed=sky?.closedGap!==false;
+  function drawSkyBoxTileCell(ctx,img,x,y,w,h,sky,renderMode,turns=0,padIn){
+    const pad=padIn===undefined?skyBoxGapPadding(ctx,sky):padIn,closed=sky?.closedGap!==false;
     ctx.save();
     if(!closed){ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();}
     if(turns){
@@ -4369,11 +4418,11 @@
     if(scope==='All'){
       const baseV=skyBoxMovingVector({...sky,scope:'All'},0),rawX=baseV.x*travel,rawY=baseV.y*travel;
       const shiftCol=Math.floor(rawX/tileW),shiftRow=Math.floor(rawY/tileH),phaseX=rawX-shiftCol*tileW,phaseY=rawY-shiftRow*tileH;
-      const firstCol=-1,lastCol=Math.ceil(width/tileW)+1,firstRow=-1,lastRow=Math.ceil(height/tileH)+1;
+      const firstCol=-1,lastCol=Math.ceil(width/tileW)+1,firstRow=-1,lastRow=Math.ceil(height/tileH)+1;const tilePad=skyBoxGapPadding(ctx,sky);
       for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
         const sourceCol=col-shiftCol,sourceRow=row-shiftRow,img=skyBoxResolvedImage(resolved,sky,sourceCol,sourceRow,1024)||first.image;
         const turns=sky.randomRotation?skyBoxCellHash(sourceCol,sourceRow,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(ctx,img,col*tileW+phaseX-tileW,row*tileH+phaseY-tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns);
+        drawSkyBoxTileCell(ctx,img,col*tileW+phaseX-tileW,row*tileH+phaseY-tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,tilePad);
       }
     }else if(sky.fixedCoordinates===true){
       // Keep each tile's cell anchored. Scroll its chosen sprite inside that cell,
@@ -4388,15 +4437,15 @@
         // cell clip slightly when Closed Gap is on so fractional transform sampling
         // cannot expose a one-pixel line between neighboring cells.
         ctx.rect(x-seamPad,y-seamPad,tileW+seamPad*2,tileH+seamPad*2);ctx.clip();
-        for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*tileW,y+shiftY+oy*tileH,tileW,tileH,sky,drawMode,turns);
+        for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*tileW,y+shiftY+oy*tileH,tileW,tileH,sky,drawMode,turns,seamPad);
         ctx.restore();
       }
     }else{
-      const wrapW=width+tileW,wrapH=height+tileH;
+      const wrapW=width+tileW,wrapH=height+tileH,tilePad=skyBoxGapPadding(ctx,sky);
       for(let row=-1;row<rows;row++)for(let col=-1;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
         const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns),x=((col*tileW+v.x*travel+tileW)%wrapW+wrapW)%wrapW-tileW,y=((row*tileH+v.y*travel+tileH)%wrapH+wrapH)%wrapH-tileH;
-        drawSkyBoxTileCell(ctx,img,x,y,tileW,tileH,sky,drawMode,turns);
+        drawSkyBoxTileCell(ctx,img,x,y,tileW,tileH,sky,drawMode,turns,tilePad);
       }
     }
     ctx.restore();
@@ -4433,10 +4482,10 @@
     let cache=skyBoxScreenTileCache.get(sky);
     if(!cache||cache.signature!==signature){
       const canvas=skyBoxCreateCanvas(width,height),c=canvas.getContext('2d');if(!c)return;
-      c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);c.clearRect(0,0,width,height);c.beginPath();c.rect(0,0,width,height);c.clip();skyBoxSmoothing(c,sky);
+      c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);c.clearRect(0,0,width,height);c.beginPath();c.rect(0,0,width,height);c.clip();skyBoxSmoothing(c,sky);const buildPad=skyBoxGapPadding(c,sky);
       for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(c,img,col*tileW,row*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns);
+        drawSkyBoxTileCell(c,img,col*tileW,row*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,buildPad);
       }
       cache={signature,canvas};skyBoxScreenTileCache.set(sky,cache);
     }
@@ -4513,7 +4562,7 @@
     tileW=Math.max(refW/192,tileW);tileH=Math.max(refH/192,tileH);
     const cx=Number(camera.x)||0,cy=Number(camera.y)||0,viewW=Math.max(1,Number(camera.viewW)||refW),viewH=Math.max(1,Number(camera.viewH)||refH),angle=Number(camera.angle)||0;
     const c=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle));
-    const reachX=c*viewW/2+sn*viewH/2+tileW,reachY=sn*viewW/2+c*viewH/2+tileH;
+    const reachX=c*viewW/2+sn*viewH/2+2,reachY=sn*viewW/2+c*viewH/2+2;
     if(skyBoxMovementEnabled(sky)){
       if(sky.scope==='Individual'&&sky.fixedCoordinates===true)drawSkyBoxFixedCoordinateWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now);
       else drawSkyBoxMovingWorldTiles(ctx,sky,camera,resolved,first,tileW,tileH,reachX,reachY,now);
@@ -4529,6 +4578,21 @@
     if(!cache||cache.signature!==signature){cache={signature,chunks:new Map()};skyBoxWorldTileCache.set(sky,cache);}
     ctx.save();ctx.globalAlpha*=opacity;skyBoxSmoothing(ctx,sky);
     const firstChunkCol=Math.floor(firstCol/chunkCols),lastChunkCol=Math.floor(lastCol/chunkCols),firstChunkRow=Math.floor(firstRow/chunkRows),lastChunkRow=Math.floor(lastRow/chunkRows);
+    // v46: the cache must be able to hold every chunk visible this frame. A fixed limit of 20
+    // made large views evict-and-rebuild every chunk on every frame (LRU thrash).
+    const chunksNeeded=(lastChunkCol-firstChunkCol+1)*(lastChunkRow-firstChunkRow+1);
+    const chunkWorldW=chunkCols*tileW,chunkWorldH=chunkRows*tileH,chunkScale=Math.min(1,1024/chunkWorldW,1024/chunkWorldH);
+    const chunkBytes=Math.max(1,Math.ceil(chunkWorldW*chunkScale))*Math.max(1,Math.ceil(chunkWorldH*chunkScale))*4;
+    const chunkLimit=Math.max(8,Math.min(Math.floor(40*1048576/chunkBytes),256));
+    if(chunksNeeded>chunkLimit){
+      // Too many chunks to cache within the memory budget: draw the visible tiles directly (no canvases).
+      const directPad=skyBoxGapPadding(ctx,sky),maxDirect=6000,directStride=Math.max(1,Math.ceil(Math.sqrt(Math.max(1,(lastCol-firstCol+1)*(lastRow-firstRow+1))/maxDirect)));
+      for(let row=firstRow;row<=lastRow;row+=directStride)for(let col=firstCol;col<=lastCol;col+=directStride){
+        const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
+        drawSkyBoxTileCell(ctx,img,col*tileW,row*tileH,tileW*directStride,tileH*directStride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,directPad);
+      }
+      ctx.restore();return;
+    }
     for(let chunkRow=firstChunkRow;chunkRow<=lastChunkRow;chunkRow++)for(let chunkCol=firstChunkCol;chunkCol<=lastChunkCol;chunkCol++){
       const key=`${chunkCol},${chunkRow}`,startCol=chunkCol*chunkCols,startRow=chunkRow*chunkRows;
       let piece=cache.chunks.get(key);
@@ -4536,14 +4600,14 @@
         const worldW=chunkCols*tileW,worldH=chunkRows*tileH,scale=Math.min(1,1024/worldW,1024/worldH);
         const canvas=skyBoxCreateCanvas(worldW*scale,worldH*scale),cctx=canvas.getContext('2d');
         if(!cctx)continue;
-        cctx.setTransform(canvas.width/worldW,0,0,canvas.height/worldH,0,0);cctx.clearRect(0,0,worldW,worldH);cctx.beginPath();cctx.rect(0,0,worldW,worldH);cctx.clip();skyBoxSmoothing(cctx,sky);
+        cctx.setTransform(canvas.width/worldW,0,0,canvas.height/worldH,0,0);cctx.clearRect(0,0,worldW,worldH);cctx.beginPath();cctx.rect(0,0,worldW,worldH);cctx.clip();skyBoxSmoothing(cctx,sky);const chunkPad=skyBoxGapPadding(cctx,sky);
         for(let localRow=0;localRow<chunkRows;localRow++)for(let localCol=0;localCol<chunkCols;localCol++){
           const col=startCol+localCol,row=startRow+localRow,img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
           const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-          drawSkyBoxTileCell(cctx,img,localCol*tileW,localRow*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns);
+          drawSkyBoxTileCell(cctx,img,localCol*tileW,localRow*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,chunkPad);
         }
         piece={canvas,width:worldW,height:worldH};cache.chunks.set(key,piece);
-        while(cache.chunks.size>20)cache.chunks.delete(cache.chunks.keys().next().value);
+        while(cache.chunks.size>Math.max(chunkLimit,chunksNeeded))cache.chunks.delete(cache.chunks.keys().next().value);
       }else{cache.chunks.delete(key);cache.chunks.set(key,piece);}
       ctx.drawImage(piece.canvas,startCol*tileW,startRow*tileH,piece.width,piece.height);
     }
@@ -4561,7 +4625,7 @@
       const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns);
       const x=col*tileW,y=row*tileH,shiftX=(((v.x*travel)%tileW+tileW)%tileW),shiftY=(((v.y*travel)%tileH+tileH)%tileH),cw=tileW*stride,ch=tileH*stride;
       ctx.save();ctx.beginPath();ctx.rect(x-seamPad,y-seamPad,cw+seamPad*2,ch+seamPad*2);ctx.clip();
-      for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*cw,y+shiftY+oy*ch,cw,ch,sky,drawMode,turns);
+      for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)drawSkyBoxTileCell(ctx,img,x+shiftX+ox*cw,y+shiftY+oy*ch,cw,ch,sky,drawMode,turns,seamPad);
       ctx.restore();
     }
     ctx.restore();
@@ -4572,11 +4636,11 @@
     const c=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle)),speed=Number(sky.speed)||0,travel=now/1000*speed;
     ctx.save();ctx.globalAlpha*=opacity;skyBoxSmoothing(ctx,sky);
     if(sky.scope==='All'){
-      const v=skyBoxMovingVector({...sky,scope:'All'},0),offX=v.x*travel,offY=v.y*travel;
+      const v=skyBoxMovingVector({...sky,scope:'All'},0),offX=v.x*travel,offY=v.y*travel,movePad=skyBoxGapPadding(ctx,sky);
       const firstCol=Math.floor((cx-reachX-offX)/tileW),lastCol=Math.ceil((cx+reachX-offX)/tileW),firstRow=Math.floor((cy-reachY-offY)/tileH),lastRow=Math.ceil((cy+reachY-offY)/tileH);
       for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns);
+        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad);
       }
     }else{
       // Each tile is an independent moving object. Its source stays tied to its
@@ -4584,11 +4648,11 @@
       const span=Math.max(viewW,viewH)+Math.max(tileW,tileH),bounded=span>0?((travel%span)+span)%span:0;
       const firstCol=Math.floor((cx-reachX-bounded)/tileW)-1,lastCol=Math.ceil((cx+reachX+bounded)/tileW)+1;
       const firstRow=Math.floor((cy-reachY-bounded)/tileH)-1,lastRow=Math.ceil((cy+reachY+bounded)/tileH)+1;
-      const maxCells=12000,estimated=Math.max(1,lastCol-firstCol+1)*Math.max(1,lastRow-firstRow+1),stride=estimated>maxCells?Math.ceil(Math.sqrt(estimated/maxCells)):1;
+      const maxCells=12000,estimated=Math.max(1,lastCol-firstCol+1)*Math.max(1,lastRow-firstRow+1),stride=estimated>maxCells?Math.ceil(Math.sqrt(estimated/maxCells)):1,movePad=skyBoxGapPadding(ctx,sky);
       for(let row=firstRow;row<=lastRow;row+=stride)for(let col=firstCol;col<=lastCol;col+=stride){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns);
         const offX=v.x*bounded,offY=v.y*bounded;
-        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW*stride,tileH*stride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns);
+        drawSkyBoxTileCell(ctx,img,col*tileW+offX,row*tileH+offY,tileW*stride,tileH*stride,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,movePad);
       }
     }
     ctx.restore();
@@ -5162,8 +5226,8 @@
       const modulate=sprite?.modulate||'#FFFFFFFF';
       const modulateStrength=clamp(Number(sprite?.strength??1),0,1);
       const needsModulate=modulate!=='#FFFFFFFF' && modulateStrength>0;
-      ctx.imageSmoothingEnabled=!visual.pixelated;
-      ctx.imageSmoothingQuality=visual.pixelated?'nearest':'low';
+      if(ctx.imageSmoothingEnabled!==!visual.pixelated)ctx.imageSmoothingEnabled=!visual.pixelated;
+      if(!visual.pixelated&&ctx.imageSmoothingQuality!=='low')ctx.imageSmoothingQuality='low';
       ctx.globalAlpha=clamp(Number(sprite?.opacity??1),0,1)*prevAlpha;
       const drawOne=(dx,dy,dw,dh)=>{
         if(!(dw>0&&dh>0))return;
@@ -6163,7 +6227,7 @@
       if(previous){closeModal(previous);previous.remove();}
       const modal=document.createElement('section');
       modal.id='ndcImportModeModal';
-      modal.className='modal';
+      modal.className='modal ndc-import-modal';
       modal.dataset.closeOutside='false';
       modal.innerHTML=`<div class="modal-header"><div><h3>Import NDC</h3><p>Choose how to import “${esc(name||'project.ndc')}”.</p></div><button class="modal-close" type="button" aria-label="Cancel"><i class="ui-svg" data-icon="close"></i></button></div><div class="modal-body"><p><strong>Load</strong> replaces the current project.</p><p><strong>Merge</strong> adds the imported scenes and project content to your current project.</p></div><div class="modal-actions"><button class="btn" type="button" data-import-mode="cancel">Cancel</button><button class="btn" type="button" data-import-mode="merge">Merge</button><button class="btn primary" type="button" data-import-mode="load">Load</button></div>`;
       document.body.append(modal);
@@ -8581,7 +8645,11 @@
     return {x:Number(frame.x)||0,y:Number(frame.y)||0,ratio:{x:w/1280,y:h/720},scale:Number(live?.scale)||1,speed:Number(live?.speed)||0,h,w,col:String(live?.bgColor||'#202020'),angle:Number(live?.transform?.angle?.[0])||0};
   }
   function expressionScreenView(canvas,cam){
-    const rect=canvas?.getBoundingClientRect?.()||{};
+    const rtv=state.runtime;let rect;
+    if(rtv?.running&&canvas&&canvas===rtv.renderCanvas){
+      if(rtv._svRectFrame===rtv.frameCounter&&rtv._svRect)rect=rtv._svRect;
+      else{const r=canvas.getBoundingClientRect();rect={width:r.width,height:r.height};rtv._svRect=rect;rtv._svRectFrame=rtv.frameCounter;}
+    }else rect=canvas?.getBoundingClientRect?.()||{};
     const width=Math.max(1,Number(rect.width)||Number(canvas?.width)||Number(window.visualViewport?.width)||Number(window.innerWidth)||1280);
     const height=Math.max(1,Number(rect.height)||Number(canvas?.height)||Number(window.visualViewport?.height)||Number(window.innerHeight)||720);
     const view=cameraVisibleViewForDisplay(cam,normalizeScreenType(state.game?.screenType),width,height);
@@ -8641,6 +8709,8 @@
       audioAssets:[...(state.assets.Audio||[]), ...(state.assets.MIDI||[])],midiAssets:state.assets.MIDI||[],spriteAssets:state.assets.Sprite||[],
       allNodes:allNodes().map(x=>x.node),
       allNodeNames:[...new Set(allNodes().filter(x=>x.node?.type==='node').map(x=>String(x.node.name||'').trim()).filter(Boolean))],
+      jointNames:(node?component(node,'joints')?.joints||[]:[]).map(j=>String(j.name||'')).filter(Boolean),
+      joints:{},
       tagNames:[...new Set(allNodes().filter(x=>x.node?.type==='node').flatMap(x=>component(x.node,'tag')?.tags||[]).map(tag=>String(tag||'').trim()).filter(Boolean))],
       folderOptions:allNodes().filter(x=>x.node?.type==='folder').map(x=>`${x.node.name} [${x.node.folderId}]`),
       animations:(component(node,'animationsprite')?.animations||[]),
@@ -8695,6 +8765,7 @@
         {label:'ctx.camera.angle',value:'ctx.camera.angle',title:'Camera angle in degrees.'}
       ],
       Node:[{label:'Visible',value:'ctx.isVisible',title:'Whether the current Node is visible.'},{label:'Node',value:'ctx.node',title:'The current Node object.'},{label:'Name',value:'ctx.node.name',title:'Name of the current Node.'},{label:'ID',value:'ctx.node.id',title:'Unique ID of the current Node.'},{label:'Type',value:'ctx.node.type',title:'Type of the current Node.'}],
+      Joints:[{label:'Joints',value:'ctx.joints',title:'This Node\'s joints by name. Each has angle (deg from start pose), speed (deg/s), load, enabled and broken, e.g. ctx.joints["Knee"].angle'}],
       Input:[{label:'Value',value:'ctx.input.value',title:'Current Input Component text value.'},{label:'Align',value:'ctx.input.align',title:'Vertical Input alignment: Top, Center, or Bottom.'},{label:'Justify',value:'ctx.input.justify',title:'Horizontal Input justification: Left, Center, or Right.'}],
       'Color Input':[{label:'Value',value:'ctx.color_value',title:'Current Color Input component color as a hex string.'}],
       Screen:[{label:'W',value:'ctx.screen.W',title:'Current visible screen/camera width in scene coordinates.'},{label:'H',value:'ctx.screen.H',title:'Current visible screen/camera height in scene coordinates.'}],
@@ -9549,7 +9620,26 @@
   function polygonAxes(vertices){const axes=[];for(let i=0;i<vertices.length;i++){const a=vertices[i],b=vertices[(i+1)%vertices.length],e=subV(b,a);axes.push(normV(perpV(e)));}return axes;}
   function projectPolygon(vertices,axis){let min=Infinity,max=-Infinity;for(const v of vertices){const d=dotV(v,axis);if(d<min)min=d;if(d>max)max=d;}return{min,max};}
   function projectCircle(shape,axis){const c={x:shape.x,y:shape.y},r=shape.radius,center=dotV(c,axis);return{min:center-r,max:center+r};}
-  function closestPolygonPoint(shape,p){let best=null,bestD=Infinity;for(let i=0;i<shape.vertices.length;i++){const a=shape.vertices[i],b=shape.vertices[(i+1)%shape.vertices.length],q=clampPointToSegment(p,a,b),d=dotV(subV(q,p),subV(q,p));if(d<bestD){bestD=d;best=q;}}return{point:best,distance:Math.sqrt(bestD)};}
+  function closestPolygonPoint(shape,p){
+    // v46: identical arithmetic to clampPointToSegment/subV/dotV, without allocating objects per edge.
+    const vs=shape.vertices,n=vs.length;let bx=0,by=0,bestD=Infinity,found=false;
+    for(let i=0;i<n;i++){
+      const a=vs[i],b=vs[(i+1)%n],abx=b.x-a.x,aby=b.y-a.y,den=(abx*abx+aby*aby)||1;
+      let t=((p.x-a.x)*abx+(p.y-a.y)*aby)/den;t=t<0?0:t>1?1:t;
+      const qx=a.x+abx*t,qy=a.y+aby*t,dx=qx-p.x,dy=qy-p.y,d=dx*dx+dy*dy;
+      if(d<bestD){bestD=d;bx=qx;by=qy;found=true;}
+    }
+    return{point:found?{x:bx,y:by}:null,distance:Math.sqrt(bestD)};
+  }
+  function polygonDistanceOnly(vs,p){
+    const n=vs.length;let bestD=Infinity;
+    for(let i=0;i<n;i++){
+      const a=vs[i],b=vs[(i+1)%n],abx=b.x-a.x,aby=b.y-a.y,den=(abx*abx+aby*aby)||1;
+      let t=((p.x-a.x)*abx+(p.y-a.y)*aby)/den;t=t<0?0:t>1?1:t;
+      const dx=a.x+abx*t-p.x,dy=a.y+aby*t-p.y,d=dx*dx+dy*dy;if(d<bestD)bestD=d;
+    }
+    return Math.sqrt(bestD);
+  }
   function supportPoints(shape,dir){
     if(shape.type==='Circle')return[{x:shape.x+dir.x*shape.radius,y:shape.y+dir.y*shape.radius}];
     const verts=shape.vertices||[];if(!verts.length)return[];let best=-Infinity;for(const v of verts)best=Math.max(best,dotV(v,dir));const eps=1e-6,pts=verts.filter(v=>Math.abs(dotV(v,dir)-best)<=eps);return pts.length?pts:[verts[0]];
@@ -9632,7 +9722,16 @@
     if(!shape)return Infinity;
     if(shape.type==='Circle')return Math.max(0,Math.hypot(p.x-shape.x,p.y-shape.y)-shape.radius);
     if(pointInPolygon(p,shape.vertices||[]))return 0;
-    const q=closestPolygonPoint(shape,p);return q?.distance??Infinity;
+    const vs=shape.vertices;if(!vs||!vs.length)return Infinity;
+    return polygonDistanceOnly(vs,p);
+  }
+  // True if the point could be within `pad` of the shape. Exact: the shape lies inside its bounding box,
+  // so a point farther than `pad` from the box is farther than `pad` from the shape.
+  function runtimeShapeBounds(shape){return shape._bb||(shape._bb=shapeAABB(shape));}
+  function runtimeShapeWithin(shape,p,pad){
+    const b=runtimeShapeBounds(shape);
+    if(p.x<b.l-pad||p.x>b.r+pad||p.y<b.t-pad||p.y>b.b+pad)return false;
+    return runtimeShapeClearance(shape,p)<=pad;
   }
   function runtimeSegmentHitsShape(a,b,shape,pad=0){
     if(!shape)return false;
@@ -9640,12 +9739,34 @@
     for(let i=1;i<=steps;i++){const t=i/steps,p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};if(runtimeShapeClearance(shape,p)<=pad)return true;}
     return false;
   }
-  function runtimeObstacleSignature(obstacles){
+  function runtimeObstacleSignature_unused(obstacles){
     return obstacles.map(o=>{const t=o.t||{};const c=o.collider||{};const tr=c.transform||{};return `${o.node?.id||''}:${Number(t.position?.[0]||0).toFixed(2)},${Number(t.position?.[1]||0).toFixed(2)},${Number(t.angle?.[0]||0).toFixed(2)},${Number(t.scale?.[0]??1).toFixed(2)},${Number(t.scale?.[1]??1).toFixed(2)}:${String(c.shapeType||'')}:${Number(tr.position?.[0]||0).toFixed(2)},${Number(tr.position?.[1]||0).toFixed(2)},${Number(tr.angle?.[0]||0).toFixed(2)},${Number(tr.scale?.[0]??1).toFixed(2)},${Number(tr.scale?.[1]??1).toFixed(2)}`}).join('|');
   }
+  function runtimeFillObstacleSig(list,scratch){
+    const n=list.length*11;if(!scratch||scratch.length!==n)scratch=new Float64Array(n);
+    let k=0;const r=v=>Math.round(v*100);
+    for(const o of list){const t=o.t||{},c=o.collider||{},tr=c.transform||{};
+      scratch[k++]=r(Number(t.position?.[0]||0));scratch[k++]=r(Number(t.position?.[1]||0));scratch[k++]=r(Number(t.angle?.[0]||0));scratch[k++]=r(Number(t.scale?.[0]??1));scratch[k++]=r(Number(t.scale?.[1]??1));
+      scratch[k++]=r(Number(tr.position?.[0]||0));scratch[k++]=r(Number(tr.position?.[1]||0));scratch[k++]=r(Number(tr.angle?.[0]||0));scratch[k++]=r(Number(tr.scale?.[0]??1));scratch[k++]=r(Number(tr.scale?.[1]??1));
+      scratch[k++]=String(c.shapeType||'').length;}
+    return scratch;
+  }
+  function runtimeObstacleSigChanged(ai,list,nums){
+    const ids=ai.mapSigIds,old=ai.mapSigNums;
+    if(!ids||!old||ids.length!==list.length||old.length!==nums.length)return true;
+    for(let i=0;i<list.length;i++)if(ids[i]!==(list[i].node?.id||''))return true;
+    for(let i=0;i<nums.length;i++)if(old[i]!==nums[i])return true;
+    return false;
+  }
   function runtimePathBlocked(a,b,obstacles,pad){
+    // Only obstacles whose (padded) bounds touch the segment's bounds can block it; the rest are skipped exactly.
+    const minX=Math.min(a.x,b.x)-pad,maxX=Math.max(a.x,b.x)+pad,minY=Math.min(a.y,b.y)-pad,maxY=Math.max(a.y,b.y)+pad;
+    let near=null;
+    for(const sh of obstacles){const bb=runtimeShapeBounds(sh);if(bb.r<minX||bb.l>maxX||bb.b<minY||bb.t>maxY)continue;(near||(near=[])).push(sh);}
+    if(!near)return false;
     const d=Math.hypot(b.x-a.x,b.y-a.y),steps=Math.max(4,Math.min(96,Math.ceil(d/Math.max(6,Math.min(18,pad*.35+4)))));
-    for(let i=0;i<=steps;i++){const t=i/steps,p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};for(const sh of obstacles){if(runtimeShapeClearance(sh,p)<=pad)return true;}}
+    const p={x:0,y:0};
+    for(let i=0;i<=steps;i++){const t=i/steps;p.x=a.x+(b.x-a.x)*t;p.y=a.y+(b.y-a.y)*t;for(const sh of near){if(runtimeShapeWithin(sh,p,pad))return true;}}
     return false;
   }
   function runtimePlanChasePath(body,target,obstacles,bodyRadius){
@@ -9661,7 +9782,7 @@
     const idx=(x,y)=>y*cols+x;
     const points=new Array(cols*rows);const blocked=new Uint8Array(cols*rows);
     for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
-      const p={x:ox+x*cell,y:oy+y*cell};points[idx(x,y)]=p;for(const sh of obstacles){if(runtimeShapeClearance(sh,p)<=pad){blocked[idx(x,y)]=1;break;}}
+      const p={x:ox+x*cell,y:oy+y*cell};points[idx(x,y)]=p;for(const sh of obstacles){if(runtimeShapeWithin(sh,p,pad)){blocked[idx(x,y)]=1;break;}}
     }
     function nearestFree(p,force=false){
       let bx=clamp(Math.round((p.x-ox)/cell),0,cols-1),by=clamp(Math.round((p.y-oy)/cell),0,rows-1),best=null;
@@ -9671,11 +9792,17 @@
       return best;
     }
     const s=nearestFree(start,true),g=nearestFree(goal,false)||nearestFree(goal,true);if(!s||!g)return[start,goal];
-    const open=[{x:s.x,y:s.y,g:0,f:Math.hypot(g.x-s.x,g.y-s.y)}],came=new Map(),cost=new Map([[idx(s.x,s.y),0]]),closed=new Set();
+    // Binary min-heap ordered by (f, insertion order), which pops in exactly the order the old
+    // "stable sort then shift" produced, without re-sorting the whole list on every pop.
+    const heap=[];let seq=0;
+    const less=(a,b)=>a.f<b.f||(a.f===b.f&&a.q<b.q);
+    const hpush=n=>{n.q=seq++;let i=heap.length;heap.push(n);while(i>0){const par=(i-1)>>1;if(!less(heap[i],heap[par]))break;const t=heap[i];heap[i]=heap[par];heap[par]=t;i=par;}};
+    const hpop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let i=0;for(;;){const l=i*2+1,r=l+1;let m=i;if(l<heap.length&&less(heap[l],heap[m]))m=l;if(r<heap.length&&less(heap[r],heap[m]))m=r;if(m===i)break;const t=heap[i];heap[i]=heap[m];heap[m]=t;i=m;}}return top;};
+    hpush({x:s.x,y:s.y,g:0,f:Math.hypot(g.x-s.x,g.y-s.y)});const came=new Map(),cost=new Map([[idx(s.x,s.y),0]]),closed=new Set();
     const dirs=[[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,Math.SQRT2],[1,-1,Math.SQRT2],[-1,1,Math.SQRT2],[1,1,Math.SQRT2]];
     let goalId=idx(g.x,g.y);
-    while(open.length){open.sort((a,b)=>a.f-b.f);const cur=open.shift(),cid=idx(cur.x,cur.y);if(closed.has(cid))continue;closed.add(cid);if(cid===goalId)break;
-      for(const [dx,dy,m] of dirs){const nx=cur.x+dx,ny=cur.y+dy;if(nx<0||ny<0||nx>=cols||ny>=rows)continue;const nid=idx(nx,ny);if(closed.has(nid)||blocked[nid])continue;if(dx&&dy&&(blocked[idx(cur.x+dx,cur.y)]||blocked[idx(cur.x,cur.y+dy)]))continue;const a=points[cid],b=points[nid];const abx={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5},ab1={x:a.x+(b.x-a.x)*.25,y:a.y+(b.y-a.y)*.25},ab3={x:a.x+(b.x-a.x)*.75,y:a.y+(b.y-a.y)*.75};let edgeBlocked=false;for(const sh of obstacles){if(runtimeShapeClearance(sh,ab1)<=pad||runtimeShapeClearance(sh,abx)<=pad||runtimeShapeClearance(sh,ab3)<=pad){edgeBlocked=true;break;}}if(edgeBlocked)continue;const ng=cur.g+m;if(ng>=(cost.get(nid)??Infinity))continue;cost.set(nid,ng);came.set(nid,cid);open.push({x:nx,y:ny,g:ng,f:ng+Math.hypot(g.x-nx,g.y-ny)});}
+    while(heap.length){const cur=hpop(),cid=idx(cur.x,cur.y);if(closed.has(cid))continue;closed.add(cid);if(cid===goalId)break;
+      for(const [dx,dy,m] of dirs){const nx=cur.x+dx,ny=cur.y+dy;if(nx<0||ny<0||nx>=cols||ny>=rows)continue;const nid=idx(nx,ny);if(closed.has(nid)||blocked[nid])continue;if(dx&&dy&&(blocked[idx(cur.x+dx,cur.y)]||blocked[idx(cur.x,cur.y+dy)]))continue;const a=points[cid],b=points[nid];const abx={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5},ab1={x:a.x+(b.x-a.x)*.25,y:a.y+(b.y-a.y)*.25},ab3={x:a.x+(b.x-a.x)*.75,y:a.y+(b.y-a.y)*.75};let edgeBlocked=false;for(const sh of obstacles){if(runtimeShapeWithin(sh,ab1,pad)||runtimeShapeWithin(sh,abx,pad)||runtimeShapeWithin(sh,ab3,pad)){edgeBlocked=true;break;}}if(edgeBlocked)continue;const ng=cur.g+m;if(ng>=(cost.get(nid)??Infinity))continue;cost.set(nid,ng);came.set(nid,cid);hpush({x:nx,y:ny,g:ng,f:ng+Math.hypot(g.x-nx,g.y-ny)});}
     }
     if(!came.has(goalId)&&goalId!==idx(s.x,s.y))return[start,goal];
     const ids=[];let at=goalId;ids.push(at);while(at!==idx(s.x,s.y)){at=came.get(at);if(at==null)return[start,goal];ids.push(at);}ids.reverse();
@@ -9689,16 +9816,16 @@
     const speed=Math.max(0,Number(ai.speed)||0);if(speed<=0)return{x:0,y:0,face:null};
     const pos={x:Number(body.t?.position?.[0])||0,y:Number(body.t?.position?.[1])||0};
     const targetPos={x:Number(target.t?.position?.[0])||0,y:Number(target.t?.position?.[1])||0};
-    const bodyRadius=runtimeBodyRadius(body),obstacles=runtimeFolderColliderBodies(ai.map,bodyById).filter(o=>o!==body&&o!==target).map(runtimeColliderShape).filter(Boolean);
+    const bodyRadius=runtimeBodyRadius(body),obstacleBodies=runtimeFolderColliderBodies(ai.map,bodyById).filter(o=>o!==body&&o!==target),obstacles=obstacleBodies.map(runtimeColliderShape).filter(Boolean);
     if(ai.kind!=='chase'){
       const base=normV(subV(pos,targetPos));
       return{x:base.x*speed,y:base.y*speed,face:base};
     }
     const targetMoved=Math.hypot(targetPos.x-(ai.lastTargetX??targetPos.x),targetPos.y-(ai.lastTargetY??targetPos.y));
-    const signature=runtimeObstacleSignature(runtimeFolderColliderBodies(ai.map,bodyById).filter(o=>o!==body&&o!==target));
+    ai._sigScratch=runtimeFillObstacleSig(obstacleBodies,ai._sigScratch);const sigNums=ai._sigScratch;
     const cellHint=Math.max(24,bodyRadius*2+18),now=performance.now();
-    if(!ai.path||!ai.path.length||now-(ai.lastPlanAt||0)>260||targetMoved>cellHint||signature!==ai.mapSignature){
-      ai.path=runtimePlanChasePath(body,target,obstacles,bodyRadius);ai.pathIndex=ai.path.length>1?1:0;ai.lastPlanAt=now;ai.lastTargetX=targetPos.x;ai.lastTargetY=targetPos.y;ai.mapSignature=signature;
+    if(!ai.path||!ai.path.length||now-(ai.lastPlanAt||0)>260||targetMoved>cellHint||runtimeObstacleSigChanged(ai,obstacleBodies,sigNums)){
+      ai.path=runtimePlanChasePath(body,target,obstacles,bodyRadius);ai.pathIndex=ai.path.length>1?1:0;ai.lastPlanAt=now;ai.lastTargetX=targetPos.x;ai.lastTargetY=targetPos.y;ai.mapSigNums=Float64Array.from(sigNums);ai.mapSigIds=obstacleBodies.map(o=>o.node?.id||'');
     }
     while(ai.pathIndex<ai.path.length-1&&Math.hypot(ai.path[ai.pathIndex].x-pos.x,ai.path[ai.pathIndex].y-pos.y)<=Math.max(10,bodyRadius*.7+10))ai.pathIndex++;
     let waypoint=ai.path[Math.min(ai.pathIndex,ai.path.length-1)]||targetPos;
@@ -10676,14 +10803,14 @@
         const index=dirty[i],src=base[index],dst=out[index];
         if(!src||!dst)continue;
         src.value=dst.value;
-        for(const k of Object.keys(dst))if(k!=='value')src[k]=dst[k];
+        for(const k in dst)if(k!=='value')src[k]=dst[k];
       }
       dirty.length=0;
       for(let i=0;i<base.length;i++){
         const src=base[i],dst=out[i];
         if(!src||!dst)continue;
         dst.value=src.value;
-        for(const k of Object.keys(src))if(k!=='value')dst[k]=src[k];
+        for(const k in src)if(k!=='value')dst[k]=src[k];
       }
     }
     return rt.activeSceneVariableOverlay;
@@ -11617,7 +11744,10 @@ function updateRuntimeAnimations(dt){
     return !!c;
   }
   function runtimeSetComponent(node,type,mutator){
-    if(!node)return null;let c=component(node,type);if(!c){try{c=createComponent(type);node.components.push(c);}catch{return null;}}mutator(c);normalizeNode(node);const body=state.runtime.bodyById?.get(node.id);if(body){if(type==='physics'){body.physics=clone(c);body._massCache=null;body._massKey='';}if(type==='collider')body.collider=clone(c);if(type==='joints'){body.joints=clone(c);runtimeRebuildCaches();}if(['sprite','text','colorinput','input','progressbar','animationsprite'].includes(type))body._renderCache=null;body._shapeDirty=true;body._massDirty=true;const inList=state.runtime.physicsBodies.includes(body),jointed=Array.isArray(state.runtime.joints)&&state.runtime.joints.some(j=>j.bodyA===body||j.bodyB===body),should=!!body.physics||!!body.collider||jointed;if(should&&!inList)state.runtime.physicsBodies.push(body);if(!should&&inList)state.runtime.physicsBodies.splice(state.runtime.physicsBodies.indexOf(body),1);}return c;
+    if(!node)return null;let c=component(node,type);if(!c){try{c=createComponent(type);node.components.push(c);}catch{return null;}}const renderOnlyType=type==='sprite'||type==='text'||type==='colorinput'||type==='input'||type==='progressbar'||type==='animationsprite';let beforeJson=null;if(renderOnlyType&&state.runtime?.running){try{beforeJson=JSON.stringify(c);}catch{beforeJson=null;}}
+    mutator(c);
+    if(beforeJson!==null){let unchanged=false;try{unchanged=JSON.stringify(c)===beforeJson;}catch{unchanged=false;}if(unchanged)return c;}
+    normalizeNode(node);const body=state.runtime.bodyById?.get(node.id);if(body){if(type==='physics'){body.physics=clone(c);body._massCache=null;body._massKey='';}if(type==='collider')body.collider=clone(c);if(type==='joints'){body.joints=clone(c);runtimeRebuildCaches();}if(['sprite','text','colorinput','input','progressbar','animationsprite'].includes(type))body._renderCache=null;body._shapeDirty=true;body._massDirty=true;const inList=state.runtime.physicsBodies.includes(body),jointed=Array.isArray(state.runtime.joints)&&state.runtime.joints.some(j=>j.bodyA===body||j.bodyB===body),should=!!body.physics||!!body.collider||jointed;if(should&&!inList)state.runtime.physicsBodies.push(body);if(!should&&inList)state.runtime.physicsBodies.splice(state.runtime.physicsBodies.indexOf(body),1);}return c;
   }
   async function prepareRuntimeMic(){
     ensureGameSettings();
@@ -11723,7 +11853,7 @@ function updateRuntimeAnimations(dt){
       if(v?.ScaleX!==null&&v?.ScaleX!==undefined)t.scale[0]=num(v.ScaleX,Number(t.scale?.[0])||1);
       if(v?.ScaleY!==null&&v?.ScaleY!==undefined)t.scale[1]=num(v.ScaleY,Number(t.scale?.[1])||1);
       if(v?.Angle!==null&&v?.Angle!==undefined)t.angle[0]=num(v.Angle,Number(t.angle?.[0])||0);
-      b.t={position:[...(t.position||[0,0])],scale:[...(t.scale||[1,1])],angle:[...(t.angle||[0]) ]};b._shapeDirty=true;b._renderCache=null;b._aabbCache=null;b._aabbCacheKey=null;
+      b.t={position:[...(t.position||[0,0])],scale:[...(t.scale||[1,1])],angle:[...(t.angle||[0]) ]};b._shapeDirty=true;b._aabbCache=null;b._aabbCacheKey=null;
     };
     const applySetVelocity=(v)=>{
       const b=runtimeBodyForNode(node);if(!b)return;
@@ -11806,7 +11936,35 @@ function updateRuntimeAnimations(dt){
     const applySetCanvas=v=>runtimeSetCanvas(node,v||{});
     const applySetNode=v=>{if(node){if(v?.Name!==null&&v?.Name!==undefined)node.name=String(v.Name);if(v?.Id!==null&&v?.Id!==undefined){const n=Number(v.Id);if(Number.isFinite(n))node.numericId=n;}}};
     const applyTag=(value,remove=false)=>{const tag=String(value??'').trim();if(!tag)return false;const c=runtimeSetComponent(node,'tag',comp=>{comp.tags=Array.isArray(comp.tags)?comp.tags:[];const index=comp.tags.findIndex(x=>String(x).toLocaleLowerCase()===tag.toLocaleLowerCase());if(remove){if(index>=0)comp.tags.splice(index,1);}else if(index<0)comp.tags.push(tag);});if(c&&state.runtime.shared){state.runtime.shared.tagNames=[...new Set((state.runtime.nodeList||[]).flatMap(n=>component(n,'tag')?.tags||[]).map(x=>String(x||'').trim()).filter(Boolean))];}return !!c;};
+    // ---- Joint control (ScriptNodes: setJoint / breakJoint / getJoint, and ctx.joints) ----
+    const jointDefs=()=>{const b=state.runtime.bodyById?.get(node?.id);return Array.isArray(b?.joints?.joints)?b.joints.joints:[];};
+    const findJointDef=name=>{const list=jointDefs(),want=String(name??'').trim();if(!list.length)return null;if(!want)return list.length===1?list[0]:null;return list.find(j=>String(j.name||'')===want)||null;};
+    const jointEntry=def=>(state.runtime.joints||[]).find(j=>j.def===def)||null;
+    const jointStateOf=def=>{const e=jointEntry(def);return window.UIXRuntimeEngine?.jointState?window.UIXRuntimeEngine.jointState(e||{def}):{enabled:def.enabled!==false,broken:!!def.broken,angle:0,speed:0,load:0};};
+    const applySetJoint=v=>{
+      const d=findJointDef(v?.Joint);if(!d)return false;
+      const has=x=>x!==null&&x!==undefined&&x!=='';
+      const num=x=>{const n=Number(x);return Number.isFinite(n)?n:null;};
+      const setNum=(key,x,min=-Infinity,max=Infinity)=>{if(!has(x))return;const n=num(x);if(n!==null)d[key]=Math.min(max,Math.max(min,n));};
+      const setBool=(key,x)=>{if(has(x))d[key]=!!x;};
+      if(has(v.Enabled)){d.enabled=!!v.Enabled;if(d.enabled)d.broken=false;}
+      setBool('enableMotor',v.Motor);setNum('motorSpeed',v['Motor Speed']);setNum('maxMotorTorque',v['Motor Torque'],0);
+      setBool('enableLimit',v.Limit);setNum('lowerAngle',v['Lower Angle'],-180,180);setNum('upperAngle',v['Upper Angle'],-180,180);
+      setNum('frictionTorque',v['Friction Torque'],0);setNum('angularFrequency',v['Return Spring'],0);setNum('angularDamping',v['Return Damp'],0);
+      if(has(v['Target Angle'])){const n=num(v['Target Angle']);if(n!==null){d.targetAngle=n;if(!(Number(d.angularFrequency)>0)){d.angularFrequency=4;d.angularDamping=.8;}}}
+      setNum('frequency',v.Frequency,0);setNum('dampingRatio',v.Damping,0,1);setNum('distance',v.Distance,0);setNum('maxLength',v['Max Length'],0);setNum('breakForce',v['Break Force'],0);
+      if(has(v['Anchor Speed'])){const n=num(v['Anchor Speed']);if(n!==null&&n>0)d._moveSpeed=n;}
+      const setAnchor=(key,x,y)=>{if(!has(x)&&!has(y))return;const cur=(d._anchorTarget&&d._anchorTarget[key])||d[key]||[0,0];const nx=has(x)&&num(x)!==null?num(x):cur[0],ny=has(y)&&num(y)!==null?num(y):cur[1];d._anchorTarget=d._anchorTarget||{};d._anchorTarget[key]=[nx,ny];};
+      const rev=d.type==='Revolute';
+      setAnchor(rev?'parent':'anchorA',v['Anchor A X'],v['Anchor A Y']);setAnchor(rev?'child':'anchorB',v['Anchor B X'],v['Anchor B Y']);
+      return true;
+    };
+    const applyBreakJoint=name=>{const d=findJointDef(name);if(!d)return false;d.enabled=false;d.broken=true;return true;};
+    const applyGetJoint=name=>{const d=findJointDef(name);return d?jointStateOf(d):null;};
     const ctx={
+      jointNames:jointDefs().map(j=>String(j.name||'')).filter(Boolean),
+      get joints(){const out={};for(const d of jointDefs())out[d.name]=jointStateOf(d);return out;},
+      setJoint:applySetJoint,breakJoint:applyBreakJoint,getJoint:applyGetJoint,
       local:locals,global:globals,server:serverVars,serverClient:(window.UIXNetwork?.getClients?.()||[]),network:window.UIXNetwork||null,scene:sceneVars,sceneVariables:sceneVars,
       transform:body?.t||component(node,'transform')||{},camera:expressionCameraSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),screen:runtimeExpressionScreenSnapshot($('#runtimeCanvas'),state.runtime.camera||state.camera),col:expressionColorHelpers,list:{pickRandom:arr=>{const values=Array.isArray(arr)?arr:[];return values.length?values[Math.floor(Math.random()*values.length)]:null;}},velocity,events:state.runtime.events||{key:createRuntimeKeyEventState(),lastKey:''},velocityX:Number(body?.vx)||0,velocityY:Number(body?.vy)||0,angularVelocity:Number(body?.omega||0)*180/Math.PI,angularX:Number(body?.omega||0)*180/Math.PI,text:text||{},input:{get value(){return String(input?.txt??'');},get align(){return input?.align||'Center';},get justify(){return input?.justify||'Left';}},get color_value(){const raw=String(colorInput?.color||'#FFFFFF');try{return rgbaToHex(parseColor(raw)).slice(0,7).toUpperCase();}catch{return raw;}},colorInput:colorInput||{},inputComponent:input||{},sprite:sprite||{},animations:anim?.animations||[],progressBar:progress||{},physics:physics||{},collider:collider||{},get isVisible(){return runtimeNodeVisible(node);},node,scene:state.runtime.scene,sceneList:state.scenes,keybinds:keybindOptions(),inputs:state.runtime.inputs||{},joystick:joy,joysticksList:state.runtime.shared?.joysticksList||[],mic:{get decibel(){return Number(state.runtime.mic?.decibel)||-100;},get speech(){return String(state.runtime.mic?.speech||'');},get active(){return !!state.runtime.mic?.enabled;},get speechActive(){return !!state.runtime.mic?.speechActive;}},startSpeechRecognition:runtimeStartSpeechRecognition,stopSpeechRecognition:runtimeStopSpeechRecognition,allNodes:state.runtime.shared?.allNodes||[],allNodeNames:state.runtime.shared?.allNodeNames||[],tagNames:state.runtime.shared?.tagNames||[],folderOptions:state.runtime.shared?.folderOptions||[],spriteAssets:state.runtime.shared?.spriteAssets||[],audioAssets:state.runtime.shared?.audioAssets||[],midiAssets:state.runtime.shared?.midiAssets||[],
       TouchUpX:Number(state.runtime.inputs?.TouchUpX)||0,TouchUpY:Number(state.runtime.inputs?.TouchUpY)||0,TouchDownX:Number(state.runtime.inputs?.TouchDownX)||0,TouchDownY:Number(state.runtime.inputs?.TouchDownY)||0,TouchMoveX:Number(state.runtime.inputs?.TouchMoveX)||0,TouchMoveY:Number(state.runtime.inputs?.TouchMoveY)||0,
@@ -12051,7 +12209,11 @@ function updateRuntimeAnimations(dt){
     return result||{};
   }
 
-  function runRuntimeSceneScripts(){for(const item of state.runtime.eventScriptsByName?.get('onLoad')||[]){if(!item?.node?.id||!item?.sn?.id)continue;executeRuntimeScriptNode(item.sn,scriptNodeDefinition(item.sn.defName),item.node,true);}}
+  function runRuntimeSceneScripts(){for(const item of state.runtime.eventScriptsByName?.get('onLoad')||[]){if(!item?.node?.id||!item?.sn?.id)continue;executeRuntimeScriptNode(item.sn,scriptNodeDefinition(item.sn.defName),item.node,true);}
+    // onSceneLoad: fires only when the current Scene loads (Play, Rerun, or a Scene change), after every onLoad above.
+    // Nodes created later by Create Object never fire it, unlike onLoad.
+    for(const item of state.runtime.eventScriptsByName?.get('onSceneLoad')||[]){if(!item?.node?.id||!item?.sn?.id)continue;executeRuntimeScriptNode(item.sn,scriptNodeDefinition(item.sn.defName),item.node,true);}
+  }
   function runRuntimeUnloadScripts(){for(const item of state.runtime.eventScriptsByName?.get('onUnload')||[]){if(!item?.node?.id||!item?.sn?.id)continue;executeRuntimeScriptNode(item.sn,scriptNodeDefinition(item.sn.defName),item.node,true);}}
   function processRuntimeSpawnQueue(limit=64){const rt=state.runtime;let count=0;while(rt.pendingOnLoad?.length&&count<limit){const node=rt.pendingOnLoad.shift();if(!node||!rt.nodeById.has(node.id))continue;for(const sn of rt.eventScriptsByNode.get(node.id)?.onLoad||[])executeRuntimeScriptNode(sn,scriptNodeDefinition(sn.defName),node,true);count++;}}
   function runtimeCollisionKey(a,b){const ai=String(a?.node?.id||''),bi=String(b?.node?.id||'');return ai<bi?`${ai}|${bi}`:`${bi}|${ai}`;}
@@ -12303,7 +12465,7 @@ function updateRuntimeAnimations(dt){
     const rawDpr=Math.max(1,Number(window.devicePixelRatio)||1);
     const touchDevice=('ontouchstart' in window)||Number(navigator.maxTouchPoints||0)>0;
     const lowPower=Number(navigator.hardwareConcurrency||8)<=4;
-    const dpr=touchDevice?Math.min(rawDpr,lowPower?1.1:1.25):rawDpr;
+    const dpr=(touchDevice?Math.min(rawDpr,lowPower?1.1:1.25):rawDpr)*(state.runtime?.running&&state.runtime.renderScale?state.runtime.renderScale:1);
     return {width,height,type,baseW,baseH,viewW,viewH,scaleX,scaleY,offsetX,offsetY,dpr};
   }
   function runtimeProjection(canvas){const r=canvas?.getBoundingClientRect?.()||{width:1,height:1};return runtimeProjectionFromSize(canvas,r.width,r.height);}
@@ -12825,14 +12987,34 @@ function updateRuntimeAnimations(dt){
     const overlay=document.createElement('div');overlay.id='runtimeOverlay';overlay.innerHTML=`<div class="runtime-toolbar"><strong>${debug?'Debug':'Play'} · ${esc(sceneClone.name)}</strong><div class="runtime-toolbar-status"><span id="runtimeFpsLabel">FPS: 0</span><button id="runtimeOutputButton" type="button">Output</button><button id="runtimeRerunButton" type="button"><i class="ui-svg" data-icon="rotate"></i> Rerun</button><button id="runtimeStopButton" type="button"><i class="ui-svg" data-icon="stop"></i> Stop</button></div></div><div class="runtime-viewport"><canvas id="runtimeCanvas" width="1280" height="720"></canvas></div><div id="runtimeDebug" class="runtime-debug"></div><aside id="runtimeOutputPanel" class="runtime-output-panel" hidden><div class="runtime-output-head"><strong>Output</strong><button id="runtimeOutputClear" type="button">Clear</button></div><div id="runtimeOutputList" class="runtime-output-list"></div></aside>`;document.body.append(overlay);$('#runtimeStopButton',overlay).onclick=stopRuntime;$('#runtimeRerunButton',overlay)?.addEventListener('click',()=>{const debugMode=!!state.runtime.debug,sceneId=String(state.runtime.sceneId||'');stopRuntime();startRuntime(debugMode,sceneId);});$('#runtimeOutputButton',overlay)?.addEventListener('click',()=>setRuntimeOutputOpen(!state.runtime.outputOpen));$('#runtimeOutputClear',overlay)?.addEventListener('click',()=>{state.runtime.output=[];renderRuntimeOutput();});installRuntimeOutputCapture();const overlayCanvas=$('#runtimeCanvas',overlay);applyRuntimeScreenType($('#runtimeOverlay .runtime-viewport',overlay),overlayCanvas,state.game.screenType);installRuntimeInputHandlers(overlay);renderRuntimeOutput();runtimeWarmParticleAssets();runRuntimeSceneScripts();runtimeWarmAudioAssets();runtimeLast=performance.now();state.runtime.fpsWindowStart=runtimeLast;runtimeFrame=requestAnimationFrame(runtimeTick);
   }
   function stopRuntime(){const rt=state.runtime;window.UIXNetwork?.leave?.();closeRuntimeTextInput();closeRuntimeColorInputs();rt.running=false;rt.runtimeFailed=false;runtimeOutputRestore?.();runtimeOutputRestore=null;if(runtimeFrame){cancelAnimationFrame(runtimeFrame);runtimeFrame=0;}runtimeCloseAudio();cleanupRuntimeMic();rt.bodies=[];rt.physicsBodies=[];rt.renderBodies=[];rt.nodeEntries=[];rt.nodeList=[];rt.nodeById?.clear?.();rt.bodyById?.clear?.();rt.bodyByNumericId?.clear?.();rt.bodiesByName?.clear?.();rt.parentById?.clear?.();rt.numericIds?.clear?.();rt.scriptById?.clear?.();rt.scriptOwnerById?.clear?.();rt.eventScriptsByName?.clear?.();rt.defByName?.clear?.();rt.eventScriptsByNode?.clear?.();rt.routesByScriptOutput?.clear?.();rt.shared=null;rt.pendingOnLoad=[];rt.frameCounter=0;rt.fixedTickCounter=0;rt.nextValueTickSessionId=1;rt.particles=[];rt.particleGroups=[];rt.nextParticleRenderSerial=1;rt.animationStates=Object.create(null);rt.dynamicScriptsByNode=Object.create(null);rt.dynamicConnectionsByNode=Object.create(null);rt.followTargets=Object.create(null);rt.aiTargets=Object.create(null);rt.timers=[];rt.intervalStates=Object.create(null);rt.activeCollisionPairs=new Set();rt.activeCollisionPairMap=new Map();rt.frameCollisionPairs=new Map();rt.activeInputPointers?.clear?.();rt.joints=[];rt.renderCtx=null;rt.renderCanvas=null;rt.renderSurface=null;rt.reactiveBindings?.clear?.();$('#runtimeOverlay')?.remove();if(!window.__UIX_STANDALONE__)drawWorkplace();}
+  // Adaptive resolution: if the device cannot hold ~45fps, render fewer pixels (the canvas is stretched by CSS,
+  // so the picture stays the same size, just slightly softer). It recovers when the device has headroom.
+  function runtimeAdaptResolution(frameDt){
+    const rt=state.runtime;if(!rt)return;
+    if(rt.renderScale===undefined){rt.renderScale=1;rt._slowFrames=0;rt._fastFrames=0;rt._adaptCooldown=0;}
+    if(frameDt>=.25||frameDt<=0){rt._slowFrames=0;return;}// ignore tab switches / one-off long stalls
+    if(rt._adaptCooldown>0){rt._adaptCooldown--;return;}
+    if(frameDt>.024){rt._slowFrames++;rt._fastFrames=0;}
+    else if(frameDt<.0185){rt._fastFrames++;rt._slowFrames=Math.max(0,rt._slowFrames-1);}
+    else{rt._slowFrames=Math.max(0,rt._slowFrames-1);}
+    if(rt._slowFrames>=20&&rt.renderScale>0.5){rt.renderScale=Math.max(0.5,Math.round(rt.renderScale*80)/100);rt._slowFrames=0;rt._adaptCooldown=20;}
+    else if(rt._fastFrames>=420&&rt.renderScale<1){rt.renderScale=Math.min(1,Math.round(rt.renderScale*110)/100);rt._fastFrames=0;rt._adaptCooldown=120;}
+  }
   function runtimeTick(now){
     if(!state.runtime.running||state.runtime.runtimeFailed)return;
     try{
-      const frameDt=Math.min(.05,Math.max(0,(now-runtimeLast)/1000));runtimeLast=now;runtimeAccumulator=Math.min(runtimeAccumulator+frameDt,.12);
+      const rawFrameDt=Math.max(0,(now-runtimeLast)/1000),frameDt=Math.min(.05,rawFrameDt);runtimeLast=now;runtimeAccumulator=Math.min(runtimeAccumulator+frameDt,.12);
       const fixedDt=1/60;let steps=0;state.runtime.frameCounter=(state.runtime.frameCounter||0)+1;
-      const maxCatchUpSteps=4;
-      while(runtimeAccumulator>=fixedDt&&steps<maxCatchUpSteps){stepRuntime(fixedDt);runtimeAccumulator-=fixedDt;steps++;}
+      const maxCatchUpSteps=4,stepBudgetStart=performance.now();
+      while(runtimeAccumulator>=fixedDt&&steps<maxCatchUpSteps){
+        stepRuntime(fixedDt);runtimeAccumulator-=fixedDt;steps++;
+        // v46: on a slow device a step that costs a lot makes the next frame even later, which asks for
+        // more steps, which costs more: a spiral that looks like a freeze. Stop catching up once this
+        // frame has already spent its simulation budget and let the game run slightly slower instead.
+        if(steps>=1&&performance.now()-stepBudgetStart>14){if(runtimeAccumulator>=fixedDt)runtimeAccumulator=0;break;}
+      }
       if(steps===maxCatchUpSteps&&runtimeAccumulator>=fixedDt)runtimeAccumulator=0;
+      runtimeAdaptResolution(rawFrameDt);
       updateRuntimeFps(now);drawRuntime();updateRuntimeTextInputPosition();
       if(state.runtime.running&&!state.runtime.runtimeFailed)runtimeFrame=requestAnimationFrame(runtimeTick);
     }catch(error){runtimeFail(error,'Runtime frame');}
@@ -12932,8 +13114,7 @@ function updateRuntimeAnimations(dt){
   }
   function runtimeBuildStaticVisualCache(body){
     if(!body?.node||!runtimeNodeVisible(body.node)||runtimeNodeIsAnimated(body.node))return null;
-    const source=body.node,temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(2,2):document.createElement('canvas');
-    const main=$('#runtimeCanvas'),probe=main?runtimeRenderContext(main):null;
+    const source=body.node;
     const visual=nodeVisualSource(source);
     if(visual.src){
       const img=getAssetImage(visual.src);
@@ -12941,6 +13122,8 @@ function updateRuntimeAnimations(dt){
       // Keep pixelated sprites out of the static cache so they retain nearest-neighbor filtering.
       if(visual.pixelated)return null;
     }
+    const temp=typeof OffscreenCanvas==='function'?new OffscreenCanvas(2,2):document.createElement('canvas');
+    const main=$('#runtimeCanvas'),probe=main?runtimeRenderContext(main):null;
     const bounds=getNodeVisualBounds(source,probe||null),pad=4,w=Math.max(1,Math.ceil(bounds.w+pad*2)),h=Math.max(1,Math.ceil(bounds.h+pad*2));
     temp.width=w;temp.height=h;const ctx=temp.getContext('2d');if(!ctx)return null;ctx.clearRect(0,0,w,h);ctx.translate(-bounds.minX+pad,-bounds.minY+pad);drawNodeVisual(ctx,source,0,0,1,1,0);return {canvas:temp,w,h,x:bounds.minX-pad,y:bounds.minY-pad};
   }
@@ -13033,14 +13216,18 @@ function updateRuntimeAnimations(dt){
     const m=runtimeViewportMetrics(c);
     const W=m.width,H=m.height,cam=state.runtime.camera||{x:0,y:0,angle:0,scale:1,bgColor:'#202020'};
     const bg=colorCss(cam.bgColor,'#202020');
-    const viewport=c.closest('.runtime-viewport');
-    if(viewport){
-      viewport.style.setProperty('--uix-runtime-bg',bg);
-      viewport.style.setProperty('background',bg,'important');
+    const rtBgState=state.runtime;
+    if(rtBgState._lastBgCss!==bg||rtBgState._lastBgCanvas!==c){
+      rtBgState._lastBgCss=bg;rtBgState._lastBgCanvas=c;
+      const viewport=c.closest('.runtime-viewport');
+      if(viewport){
+        viewport.style.setProperty('--uix-runtime-bg',bg);
+        viewport.style.setProperty('background',bg,'important');
+      }
+      c.closest('#runtimeOverlay')?.style.setProperty('--uix-runtime-bg',bg);
+      c.closest('#runtimeRoot')?.style.setProperty('--uix-runtime-bg',bg);
+      c.style.background='transparent';
     }
-    c.closest('#runtimeOverlay')?.style.setProperty('--uix-runtime-bg',bg);
-    c.closest('#runtimeRoot')?.style.setProperty('--uix-runtime-bg',bg);
-    c.style.background='transparent';
     const zoom=Math.max(.01,Number(cam.scale)||1);
     ctx.setTransform(1,0,0,1,0,0);
     ctx.globalCompositeOperation='copy';ctx.globalAlpha=1;ctx.clearRect(0,0,c.width,c.height);
@@ -13054,27 +13241,19 @@ function updateRuntimeAnimations(dt){
     // Tile uses the runtime world transform inside this surface; Fixed and Tiled
     // Screen use screen coordinates. This keeps Index as one consistent z-order
     // regardless of each Sky Box's coordinate mode, with world objects drawn above.
-    let skySurface=state.runtime.skyBoxCompositeCanvas;
-    if(!skySurface||skySurface.width!==c.width||skySurface.height!==c.height){skySurface=skyBoxCreateCanvas(c.width,c.height);state.runtime.skyBoxCompositeCanvas=skySurface;state.runtime.skyBoxCompositeCtx=null;}
-    let skyCtx=state.runtime.skyBoxCompositeCtx;
-    if(!skyCtx||state.runtime.skyBoxCompositeCanvas!==skySurface){skyCtx=skySurface.getContext('2d',{alpha:true})||skySurface.getContext('2d');state.runtime.skyBoxCompositeCtx=skyCtx;}
-    if(skyCtx){
-      skyCtx.setTransform(1,0,0,1,0,0);skyCtx.globalAlpha=1;skyCtx.globalCompositeOperation='copy';skyCtx.clearRect(0,0,skySurface.width,skySurface.height);skyCtx.globalCompositeOperation='source-over';
-      skyCtx.setTransform(m.dpr,0,0,m.dpr,0,0);
-      for(const sky of runtimeSkies){
-        if(sky?.enabled===false)continue;
-        if(sky.mode==='Fixed')drawSceneSkyBox(skyCtx,sky,W,H,runtimeSkyNow);
-        else if(sky.mode==='Tiled Screen'){
-          const entries=skyBoxResolveEntries(skyBoxAssets(sky),sky,runtimeSkyNow),first=skyBoxReadyEntry(entries),dims=first?skyBoxTileDimensions(sky,first.raw,runtimeRef.w,runtimeRef.h):null;
-          drawSceneSkyBoxScreenTiles(skyCtx,sky,W,H,runtimeSkyNow,dims?{tileW:dims.w*runtimeTileMap.scaleX,tileH:dims.h*runtimeTileMap.scaleY,resolved:entries,signature:`runtime:${runtimeTileMap.viewW}:${runtimeTileMap.viewH}:${runtimeTileMap.scaleX}:${runtimeTileMap.scaleY}:${W}:${H}`} : null);
-        }else if(sky.mode==='Tile'){
-          const base=cameraReferenceWorldSize(cam);skyCtx.save();skyCtx.translate(W/2,H/2);skyCtx.scale(cameraMap.scaleX,cameraMap.scaleY);skyCtx.rotate(Number(cam.angle||0)*Math.PI/180);skyCtx.translate(-Number(cam.x||0),-Number(cam.y||0));
-          drawSceneSkyBoxWorldTiles(skyCtx,sky,{x:Number(cam.x)||0,y:Number(cam.y)||0,viewW:cameraMap.viewW,viewH:cameraMap.viewH,angle:Number(cam.angle||0)*Math.PI/180,referenceW:base.w,referenceH:base.h},runtimeSkyNow);skyCtx.restore();
-        }
+    // v46: skies are drawn straight onto the main canvas in Index order. The old path rendered them
+    // into a second full-screen surface, cleared it every frame, then blitted it (an extra full-screen
+    // fill + copy per frame). Source-over compositing is associative, so the output is identical.
+    for(const sky of runtimeSkies){
+      if(sky?.enabled===false)continue;
+      if(sky.mode==='Fixed')drawSceneSkyBox(ctx,sky,W,H,runtimeSkyNow);
+      else if(sky.mode==='Tiled Screen'){
+        const entries=skyBoxResolveEntries(skyBoxAssets(sky),sky,runtimeSkyNow),first=skyBoxReadyEntry(entries),dims=first?skyBoxTileDimensions(sky,first.raw,runtimeRef.w,runtimeRef.h):null;
+        drawSceneSkyBoxScreenTiles(ctx,sky,W,H,runtimeSkyNow,dims?{tileW:dims.w*runtimeTileMap.scaleX,tileH:dims.h*runtimeTileMap.scaleY,resolved:entries,signature:`runtime:${runtimeTileMap.viewW}:${runtimeTileMap.viewH}:${runtimeTileMap.scaleX}:${runtimeTileMap.scaleY}:${W}:${H}`} : null);
+      }else if(sky.mode==='Tile'){
+        const base=cameraReferenceWorldSize(cam);ctx.save();ctx.translate(W/2,H/2);ctx.scale(cameraMap.scaleX,cameraMap.scaleY);ctx.rotate(Number(cam.angle||0)*Math.PI/180);ctx.translate(-Number(cam.x||0),-Number(cam.y||0));
+        drawSceneSkyBoxWorldTiles(ctx,sky,{x:Number(cam.x)||0,y:Number(cam.y)||0,viewW:cameraMap.viewW,viewH:cameraMap.viewH,angle:Number(cam.angle||0)*Math.PI/180,referenceW:base.w,referenceH:base.h},runtimeSkyNow);ctx.restore();
       }
-      ctx.drawImage(skySurface,0,0,skySurface.width,skySurface.height,0,0,W,H);
-    }else{
-      for(const sky of runtimeSkies){if(sky?.enabled!==false&&sky.mode==='Fixed')drawSceneSkyBox(ctx,sky,W,H,runtimeSkyNow);}
     }
 
     ctx.save();

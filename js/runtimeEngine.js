@@ -294,26 +294,91 @@
   function bodyAngle(body){return(Number(body?.t?.angle?.[0])||0)*DEG;}
   function angleDiff(a){return Math.atan2(Math.sin(a),Math.cos(a));}
   function applyAngularImpulse(body,impulse,sign,props){if(!props?.invInertia)return;body.omega=(Number(body.omega)||0)+impulse*props.invInertia*sign;}
+  // ---- v45 joint helpers -------------------------------------------------
+  let SOLVER_ITERS=4;                       // set per step; used to spread motor/friction torque over iterations
+  const MAX_JOINT_CORRECTION=16;            // px a joint may teleport a body per step (prevents explosive snaps)
+  const initialRelAngles=new WeakMap();     // joint def -> relative angle (B-A, radians) when the joint first appeared
+  function capVec(v,max){const l=len(v);return l>max&&l>EPS?mul(v,max/l):v;}
+  function setJointAnchors(j){
+    const d=j.def;
+    if(jointType(d)==='Revolute'){j.anchorA=d.parent||[0,0];j.anchorB=d.child||[0,0];}
+    else{j.anchorA=d.anchorA||[0,0];j.anchorB=d.anchorB||[0,0];}
+  }
+  function initialRel(j){
+    let v=initialRelAngles.get(j.def);
+    if(v===undefined){v=angleDiff(bodyAngle(j.bodyB)-bodyAngle(j.bodyA));initialRelAngles.set(j.def,v);}
+    return v;
+  }
+  // Weld/Prismatic: a Reference Angle of 0 means "keep the pose the Nodes had when the game started".
+  function lockedRel(j){const r=Number(j.def.referenceAngle)||0;return r!==0?r:initialRel(j);}
   function solvePointConstraint(j,dt,softAxis=null){
     const A=j.bodyA,B=j.bodyB;const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB);const pa=bodyPos(A),pb=bodyPos(B);const rA=sub(pA,pa),rB=sub(pB,pb);const ap=jointMassProperties(A),bp=jointMassProperties(B);if(ap.invMass===0&&bp.invMass===0)return;const err=sub(pB,pA);let axes=[{x:1,y:0},{x:0,y:1}];if(softAxis){const axis=norm(softAxis);axes=[perp(axis)];}
-    for(const axis of axes){const rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA));const ra=cross(rA,axis),rb=cross(rB,axis);const k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)continue;const bias=clamp((dot(err,axis)*.22)/Math.max(dt,EPS),-60,60);const lambda=-(dot(rv,axis)+bias)/k;const imp=mul(axis,lambda);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);}
+    for(const axis of axes){const rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA));const ra=cross(rA,axis),rb=cross(rB,axis);const k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)continue;const bias=clamp((dot(err,axis)*.22)/Math.max(dt,EPS),-60,60);const lambda=-(dot(rv,axis)+bias)/k;const imp=mul(axis,lambda);j._ix=(j._ix||0)+imp.x;j._iy=(j._iy||0)+imp.y;applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);}
   }
   function solveAngularConstraint(j,dt,targetAngle,softness=.22){
     const A=j.bodyA,B=j.bodyB;const ap=jointMassProperties(A),bp=jointMassProperties(B);const k=ap.invInertia+bp.invInertia;if(k<=EPS)return;const current=bodyAngle(B)-bodyAngle(A);const err=angleDiff(current-targetAngle);const rel=(Number(B.omega)||0)-(Number(A.omega)||0);const bias=clamp((err*softness)/Math.max(dt,EPS),-60,60);const lambda=-(rel+bias)/k;applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);}
+  // Motor + friction + limit for Revolute / Wheel joints. Angles are degrees relative to the starting pose.
+  function solveAngularExtras(j,dt,allowLimit){
+    const d=j.def,A=j.bodyA,B=j.bodyB,ap=jointMassProperties(A),bp=jointMassProperties(B),k=ap.invInertia+bp.invInertia;if(k<=EPS)return;
+    const motor=d.enableMotor===true;let rel=(Number(B.omega)||0)-(Number(A.omega)||0);
+    if(motor){
+      const maxI=Math.max(0,Number(d.maxMotorTorque)||0)*dt/SOLVER_ITERS,target=(Number(d.motorSpeed)||0)*DEG;
+      const lambda=clamp(-(rel-target)/k,-maxI,maxI);applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);rel+=lambda*k;
+    }else if((Number(d.frictionTorque)||0)>0){
+      const maxI=Number(d.frictionTorque)*dt/SOLVER_ITERS,lambda=clamp(-rel/k,-maxI,maxI);applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);rel+=lambda*k;
+    }
+    if(allowLimit&&d.enableLimit===true){
+      let lo=(Number(d.lowerAngle)||0)*DEG,hi=(Number(d.upperAngle)||0)*DEG;if(lo>hi){const t=lo;lo=hi;hi=t;}
+      const angle=angleDiff(bodyAngle(B)-bodyAngle(A)-initialRel(j));
+      if(angle<=lo){const C=angle-lo,lambda=Math.max(0,-(rel+clamp(C*.2/Math.max(dt,EPS),-60,60))/k);applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);}
+      else if(angle>=hi){const C=angle-hi,lambda=Math.min(0,-(rel+clamp(C*.2/Math.max(dt,EPS),-60,60))/k);applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);}
+      else{ // speculative: never let the joint cross a limit within one step
+        let C=angle-lo,lambda=Math.max(0,-(rel+C/Math.max(dt,EPS))/k);if(lambda>0){applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);rel+=lambda*k;}
+        C=hi-angle;lambda=Math.min(0,-(rel-C/Math.max(dt,EPS))/k);if(lambda<0){applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);}
+      }
+    }
+  }
+  // Return-to-pose spring for Revolute joints. Implicit (unconditionally stable) and applied once per step.
+  const restAngle=d=>d._rest===undefined?(Number(d.targetAngle)||0):d._rest;
+  // Scripts move anchors / the target angle gradually; easing here keeps the solver calm instead of teleporting joints.
+  function easeJoint(j,dt){
+    const d=j.def,tg=d._anchorTarget;
+    if(tg){
+      const step=Math.max(1,Number(d._moveSpeed)||240)*dt;let pending=false;
+      for(const key of Object.keys(tg)){
+        const cur=d[key]||[0,0],t=tg[key],dx=t[0]-cur[0],dy=t[1]-cur[1],dist=Math.hypot(dx,dy);
+        if(dist<=step){d[key]=[t[0],t[1]];delete tg[key];}else{d[key]=[cur[0]+dx/dist*step,cur[1]+dy/dist*step];pending=true;}
+      }
+      if(!pending)delete d._anchorTarget;
+    }
+    const goal=Number(d.targetAngle)||0;
+    if(d._rest===undefined)d._rest=goal;
+    if(d._rest!==goal){const step=Math.max(1,Number(d._angleSpeed)||360)*dt,diff=goal-d._rest;d._rest=Math.abs(diff)<=step?goal:d._rest+Math.sign(diff)*step;}
+  }
+  function solveAngularSpring(j,dt){
+    const d=j.def,freq=Math.max(0,Number(d.angularFrequency)||0);if(freq<=0)return;
+    const A=j.bodyA,B=j.bodyB,ap=jointMassProperties(A),bp=jointMassProperties(B),k=ap.invInertia+bp.invInertia;if(k<=EPS)return;
+    const w=2*PI*freq,z=clamp(Number(d.angularDamping)||0,0,4),err=angleDiff(bodyAngle(B)-bodyAngle(A)-initialRel(j)-(restAngle(d))*DEG),rel=(Number(B.omega)||0)-(Number(A.omega)||0);
+    const dv=-(w*w*err+2*z*w*rel)*dt/(1+2*z*w*dt+w*w*dt*dt),lambda=dv/k;
+    applyAngularImpulse(A,lambda,-1,ap);applyAngularImpulse(B,lambda,1,bp);
+  }
   function solveDistance(j,dt){
-    const A=j.bodyA,B=j.bodyB,pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),delta=sub(pB,pA),d=len(delta),rest=Math.max(0,Number(j.def.distance)||0);if(d<=EPS)return;const axis=mul(delta,1/d),pa=bodyPos(A),pb=bodyPos(B),rA=sub(pA,pa),rB=sub(pB,pb),ap=jointMassProperties(A),bp=jointMassProperties(B),rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),ra=cross(rA,axis),rb=cross(rB,axis),k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)return;const err=d-rest,bias=clamp((err*.22)/Math.max(dt,EPS),-60,60),lambda=-(dot(rv,axis)+bias)/k,imp=mul(axis,lambda);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
+    const A=j.bodyA,B=j.bodyB,pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),delta=sub(pB,pA),d=len(delta),rest=Math.max(0,Number(j.def.distance)||0);if(d<=EPS)return;const axis=mul(delta,1/d),pa=bodyPos(A),pb=bodyPos(B),rA=sub(pA,pa),rB=sub(pB,pb),ap=jointMassProperties(A),bp=jointMassProperties(B),rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),ra=cross(rA,axis),rb=cross(rB,axis),k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)return;const err=d-rest,bias=clamp((err*.22)/Math.max(dt,EPS),-60,60),lambda=-(dot(rv,axis)+bias)/k,imp=mul(axis,lambda);j._ix=(j._ix||0)+imp.x;j._iy=(j._iy||0)+imp.y;applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
   }
   function solveRope(j,dt){
-    const A=j.bodyA,B=j.bodyB,pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),delta=sub(pB,pA),d=len(delta),max=Math.max(0,Number(j.def.maxLength)||0);if(d<=max+1e-8||d<=EPS)return;const axis=mul(delta,1/d),pa=bodyPos(A),pb=bodyPos(B),rA=sub(pA,pa),rB=sub(pB,pb),ap=jointMassProperties(A),bp=jointMassProperties(B),rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),ra=cross(rA,axis),rb=cross(rB,axis),k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)return;const err=d-max,bias=clamp((err*.3)/Math.max(dt,EPS),0,60),lambda=Math.min(0,-(dot(rv,axis)+bias)/k),imp=mul(axis,lambda);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
+    const A=j.bodyA,B=j.bodyB,pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),delta=sub(pB,pA),d=len(delta),max=Math.max(0,Number(j.def.maxLength)||0);if(d<=max+1e-8||d<=EPS)return;const axis=mul(delta,1/d),pa=bodyPos(A),pb=bodyPos(B),rA=sub(pA,pa),rB=sub(pB,pb),ap=jointMassProperties(A),bp=jointMassProperties(B),rv=sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),ra=cross(rA,axis),rb=cross(rB,axis),k=ap.invMass+bp.invMass+ra*ra*ap.invInertia+rb*rb*bp.invInertia;if(k<=EPS)return;const err=d-max,bias=clamp((err*.3)/Math.max(dt,EPS),0,60),lambda=Math.min(0,-(dot(rv,axis)+bias)/k),imp=mul(axis,lambda);j._ix=(j._ix||0)+imp.x;j._iy=(j._iy||0)+imp.y;applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
   }
   function solveWheelSpring(j,dt){
-    const A=j.bodyA,B=j.bodyB;const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB);const axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A)));const rA=sub(pA,bodyPos(A)),rB=sub(pB,bodyPos(B));const ap=jointMassProperties(A),bp=jointMassProperties(B);const axisErr=dot(sub(pB,pA),axis);const rv=dot(sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),axis);const k=ap.invMass+bp.invMass+cross(rA,axis)**2*ap.invInertia+cross(rB,axis)**2*bp.invInertia;if(k<=EPS)return;const freq=Math.max(0,Number(j.def.frequency)||0),damp=Math.max(0,Math.min(1,Number(j.def.dampingRatio)||0));const omega=2*Math.PI*freq;const stiffness=omega*omega;const damping=2*damp*omega;const impulse=-(stiffness*axisErr+damping*rv)*dt/k;const imp=mul(axis,impulse);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
+    const A=j.bodyA,B=j.bodyB;const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB);const axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A)));const rA=sub(pA,bodyPos(A)),rB=sub(pB,bodyPos(B));const ap=jointMassProperties(A),bp=jointMassProperties(B);const axisErr=dot(sub(pB,pA),axis);const rv=dot(sub(jointAnchorVelocity(B,rB),jointAnchorVelocity(A,rA)),axis);const k=ap.invMass+bp.invMass+cross(rA,axis)**2*ap.invInertia+cross(rB,axis)**2*bp.invInertia;if(k<=EPS)return;
+    const freq=Math.max(0,Number(j.def.frequency)||0),damp=Math.max(0,Math.min(1,Number(j.def.dampingRatio)||0));const w=2*PI*freq;
+    // Implicit spring-damper: stable at any frequency, and applied once per step so "Frequency" means what it says.
+    const dv=-(w*w*axisErr+2*damp*w*rv)*dt/(1+2*damp*w*dt+w*w*dt*dt);const imp=mul(axis,dv/k);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);
   }
   function solvePrismatic(j,dt){
-    const A=j.bodyA,B=j.bodyB;const axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A)));solvePointConstraint(j,dt,axis);solveAngularConstraint(j,dt,0,.18);
+    const A=j.bodyA,B=j.bodyB;const axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A)));solvePointConstraint(j,dt,axis);solveAngularConstraint(j,dt,initialRel(j),.18);
   }
   function solveWeld(j,dt){
-    solvePointConstraint(j,dt);solveAngularConstraint(j,dt,Number(j.def.referenceAngle)||0,.28);
+    solvePointConstraint(j,dt);solveAngularConstraint(j,dt,lockedRel(j),.28);
   }
   function solveMotor(j,dt){
     const A=j.bodyA,B=j.bodyB;const target=worldPoint(A,j.def.linearOffset||[0,0]);const oldA=j.anchorA;j.anchorA=[0,0];j.anchorB=[0,0];const temp={bodyA:A,bodyB:B,anchorA:[0,0],anchorB:[0,0]};const pB=worldPoint(B,[0,0]),delta=sub(pB,target),pa=bodyPos(A),pb=bodyPos(B),rA=sub(target,pa),rB=sub(pB,pb),ap=jointMassProperties(A),bp=jointMassProperties(B),axis=norm(delta),k=ap.invMass+bp.invMass; if(k>EPS&&len(delta)>EPS){const rv=sub(pointVelocity(B,rB),pointVelocity(A,rA));let lambda=-(dot(rv,axis)+clamp(dot(delta,axis)*Number(j.def.correctionFactor??.3)/Math.max(dt,EPS),-60,60))/k;lambda=clamp(lambda,-Math.max(0,Number(j.def.maxForce)||0),Math.max(0,Number(j.def.maxForce)||0));const imp=mul(axis,lambda);applyJointImpulse(A,imp,rA,-1,ap);applyJointImpulse(B,imp,rB,1,bp);} solveAngularConstraint({bodyA:A,bodyB:B,def:{},anchorA:[0,0],anchorB:[0,0]},dt,Number(j.def.angularOffset)||0,.18);j.anchorA=oldA;
@@ -328,9 +393,9 @@
   }
   function solveJoint(j,dt){
     if(!j?.bodyA||!j?.bodyB)return;
-    const type=jointType(j.def);
-    if(type==='Revolute'){j.anchorA=j.def.parent||[0,0];j.anchorB=j.def.child||[0,0];solvePointConstraint(j,dt);return;}
-    if(type==='Wheel'){j.anchorA=j.def.anchorA||[0,0];j.anchorB=j.def.anchorB||[0,0];solvePointConstraint(j,dt,rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(j.bodyA)));solveWheelSpring(j,dt);return;}
+    const type=jointType(j.def);setJointAnchors(j);
+    if(type==='Revolute'){solvePointConstraint(j,dt);solveAngularExtras(j,dt,true);return;}
+    if(type==='Wheel'){solvePointConstraint(j,dt,rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(j.bodyA)));solveAngularExtras(j,dt,false);return;}
     if(type==='Distance'){solveDistance(j,dt);return;}
     if(type==='Rope'){solveRope(j,dt);return;}
     if(type==='Prismatic'){solvePrismatic(j,dt);return;}
@@ -340,16 +405,46 @@
     if(type==='Pulley'){solvePulley(j,dt);return;}
     if(type==='Friction'){solveFriction(j,dt);return;}
   }
+  // Soft forces (springs) run once per step, before the iterative constraint solver.
+  function presolveJoint(j,dt){
+    if(!j?.bodyA||!j?.bodyB)return;
+    const type=jointType(j.def);easeJoint(j,dt);
+    if(type==='Wheel'){setJointAnchors(j);solveWheelSpring(j,dt);}
+    else if(type==='Revolute')solveAngularSpring(j,dt);
+  }
+  function moveBodies(A,B,ap,bp,c){
+    if(ap.invMass){A.t.position[0]+=c.x*ap.invMass;A.t.position[1]+=c.y*ap.invMass;A._shapeDirty=true;}
+    if(bp.invMass){B.t.position[0]-=c.x*bp.invMass;B.t.position[1]-=c.y*bp.invMass;B._shapeDirty=true;}
+  }
+  function rotateBodies(A,B,ap,bp,ea){ // ea = how far B-A is past where it should be (radians)
+    const den=ap.invInertia+bp.invInertia;if(den<=EPS)return;
+    ea=clamp(ea,-.25,.25);
+    if(ap.invInertia){A.t.angle[0]+=ea*(ap.invInertia/den)/DEG;A._shapeDirty=true;}
+    if(bp.invInertia){B.t.angle[0]-=ea*(bp.invInertia/den)/DEG;B._shapeDirty=true;}
+  }
   function solveJointPositions(j){
     const A=j.bodyA,B=j.bodyB;if(!A||!B)return;const type=jointType(j.def),ap=jointMassProperties(A),bp=jointMassProperties(B);if(ap.invMass===0&&bp.invMass===0)return;
+    setJointAnchors(j);
     if(type==='Revolute'||type==='Weld'){
-      j.anchorA=type==='Revolute'?(j.def.parent||[0,0]):(j.def.anchorA||[0,0]);j.anchorB=type==='Revolute'?(j.def.child||[0,0]):(j.def.anchorB||[0,0]);const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),err=sub(pB,pA),total=ap.invMass+bp.invMass;if(total>EPS){const c=mul(err,.9/total);if(ap.invMass){A.t.position[0]+=c.x*ap.invMass;A.t.position[1]+=c.y*ap.invMass;A._shapeDirty=true;}if(bp.invMass){B.t.position[0]-=c.x*bp.invMass;B.t.position[1]-=c.y*bp.invMass;B._shapeDirty=true;}}if(type==='Weld'){const target=Number(j.def.referenceAngle)||0,ea=angleDiff(bodyAngle(B)-bodyAngle(A)-target),den=ap.invInertia+bp.invInertia;if(den>EPS){if(ap.invInertia)A.t.angle[0]-=ea*(ap.invInertia/den)/DEG;if(bp.invInertia)B.t.angle[0]+=ea*(bp.invInertia/den)/DEG;A._shapeDirty=true;B._shapeDirty=true;}}return;
+      const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),err=capVec(sub(pB,pA),MAX_JOINT_CORRECTION),total=ap.invMass+bp.invMass;
+      if(total>EPS)moveBodies(A,B,ap,bp,mul(err,.9/total));
+      if(type==='Weld'){rotateBodies(A,B,ap,bp,angleDiff(bodyAngle(B)-bodyAngle(A)-lockedRel(j)));}
+      else if(j.def.enableLimit===true){
+        let lo=(Number(j.def.lowerAngle)||0)*DEG,hi=(Number(j.def.upperAngle)||0)*DEG;if(lo>hi){const t=lo;lo=hi;hi=t;}
+        const angle=angleDiff(bodyAngle(B)-bodyAngle(A)-initialRel(j));
+        if(angle<lo)rotateBodies(A,B,ap,bp,angle-lo);else if(angle>hi)rotateBodies(A,B,ap,bp,angle-hi);
+      }
+      return;
     }
     if(type==='Wheel'||type==='Prismatic'){
-      j.anchorA=j.def.anchorA||[0,0];j.anchorB=j.def.anchorB||[0,0];const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A))),n=perp(axis),err=dot(sub(pB,pA),n),total=ap.invMass+bp.invMass;if(total>EPS&&Math.abs(err)>1e-8){const c=mul(n,err*.9/total);if(ap.invMass){A.t.position[0]+=c.x*ap.invMass;A.t.position[1]+=c.y*ap.invMass;A._shapeDirty=true;}if(bp.invMass){B.t.position[0]-=c.x*bp.invMass;B.t.position[1]-=c.y*bp.invMass;B._shapeDirty=true;}}return;
+      const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),axis=norm(rot(Number(j.def.axis?.[0]??1),Number(j.def.axis?.[1]??0),bodyAngle(A))),n=perp(axis),err=clamp(dot(sub(pB,pA),n),-MAX_JOINT_CORRECTION,MAX_JOINT_CORRECTION),total=ap.invMass+bp.invMass;
+      if(total>EPS&&Math.abs(err)>1e-8)moveBodies(A,B,ap,bp,mul(n,err*.9/total));
+      if(type==='Prismatic')rotateBodies(A,B,ap,bp,angleDiff(bodyAngle(B)-bodyAngle(A)-initialRel(j)));
+      return;
     }
     if(type==='Distance'||type==='Rope'){
-      const pA=worldPoint(A,j.def.anchorA||[0,0]),pB=worldPoint(B,j.def.anchorB||[0,0]),dvec=sub(pB,pA),d=len(dvec);if(d<=EPS)return;const target=type==='Distance'?Math.max(0,Number(j.def.distance)||0):Math.min(d,Math.max(0,Number(j.def.maxLength)||0));if(type==='Rope'&&d<=target+1e-8)return;const c=mul(norm(dvec),(d-target)*.9/(Math.max(ap.invMass+bp.invMass,EPS)));if(ap.invMass){A.t.position[0]+=c.x*ap.invMass;A.t.position[1]+=c.y*ap.invMass;A._shapeDirty=true;}if(bp.invMass){B.t.position[0]-=c.x*bp.invMass;B.t.position[1]-=c.y*bp.invMass;B._shapeDirty=true;}return;
+      const pA=worldPoint(A,j.anchorA),pB=worldPoint(B,j.anchorB),dvec=sub(pB,pA),d=len(dvec);if(d<=EPS)return;const target=type==='Distance'?Math.max(0,Number(j.def.distance)||0):Math.min(d,Math.max(0,Number(j.def.maxLength)||0));if(type==='Rope'&&d<=target+1e-8)return;
+      const e=clamp(d-target,-MAX_JOINT_CORRECTION,MAX_JOINT_CORRECTION);moveBodies(A,B,ap,bp,mul(norm(dvec),e*.9/(Math.max(ap.invMass+bp.invMass,EPS))));return;
     }
     if(type==='Pulley'){return;}
     if(type==='Gear'){const ratio=Number(j.def.ratio)||1,ref=Number(j.def.referenceAngle)||0,err=angleDiff(bodyAngle(A)+ratio*bodyAngle(B)-ref),den=Math.max(ap.invInertia+ratio*ratio*bp.invInertia,EPS);if(Math.abs(err)>1e-7){if(ap.invInertia)A.t.angle[0]-=err*(ap.invInertia/den)/DEG;if(bp.invInertia)B.t.angle[0]-=err*(ratio*bp.invInertia/den)/DEG;A._shapeDirty=true;B._shapeDirty=true;}return;}
@@ -360,6 +455,9 @@
   function stepPhysics(bodies,dt,onCollisions,joints=[]){
     const h=Math.min(Math.max(Number(dt)||0,0),1/30);
     if(h<=0)return 0;
+    if(joints&&joints.length){let off=false;for(const j of joints)if(j?.def?.enabled===false){off=true;break;}if(off)joints=joints.filter(j=>j?.def?.enabled!==false);}
+    const hasJoints=!!(joints&&joints.length);
+    if(hasJoints)for(const j of joints)if(j?.bodyA&&j?.bodyB)initialRel(j); // remember the pose joints were authored in
 
     const shapes=new Array(bodies.length),aabbs=new Array(bodies.length),props=new Array(bodies.length),entries=[];
     for(let i=0;i<bodies.length;i++){
@@ -391,8 +489,11 @@
 
     // Fewer solver passes are enough with the cached broadphase/manifold data and avoid
     // multiplying collision work unnecessarily when several objects touch at once.
-    for(let iter=0;iter<4;iter++){for(const c of contacts)solveContact(c);for(const j of joints||[])solveJoint(j,h);}
+    SOLVER_ITERS=hasJoints?8:4;
+    if(hasJoints)for(const j of joints){j._ix=0;j._iy=0;presolveJoint(j,h);}
+    for(let iter=0;iter<SOLVER_ITERS;iter++){for(const c of contacts)solveContact(c);for(const j of joints||[])solveJoint(j,h);}
     for(const j of joints||[])solveJointPositions(j);
+    if(hasJoints)for(const j of joints){const bf=Number(j.def.breakForce)||0;j._load=Math.hypot(j._ix||0,j._iy||0)/h;if(bf>0&&j._load>bf){j.def.enabled=false;j.def.broken=true;}}
     for(let iter=0;iter<1;iter++)for(const c of contacts)positionalCorrection(c);
 
     for(const b of bodies){
@@ -412,6 +513,11 @@
     return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
   }
 
-  window.UIXRuntimeEngine={version:ENGINE_BUILD_VERSION,stepPhysics,colliderShape,collide,prepareMicrophone};
+  // Read-only snapshot for scripts: angle is degrees relative to the pose the joint started in.
+  function jointState(j){
+    const d=j?.def||{};if(!j?.bodyA||!j?.bodyB)return{enabled:d.enabled!==false,broken:!!d.broken,angle:0,speed:0,load:0};
+    return{enabled:d.enabled!==false,broken:!!d.broken,angle:angleDiff(bodyAngle(j.bodyB)-bodyAngle(j.bodyA)-initialRel(j))/DEG,speed:((Number(j.bodyB.omega)||0)-(Number(j.bodyA.omega)||0))/DEG,load:Number(j._load)||0};
+  }
+  window.UIXRuntimeEngine={version:ENGINE_BUILD_VERSION,stepPhysics,jointState,colliderShape,collide,prepareMicrophone};
 
 })();

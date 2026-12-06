@@ -32,6 +32,7 @@
       func:(ctx,v)=>{ctx.pushOutput?.(v.Type,v.Output);return {out:true};}
     },
     { name:'onLoad', receiver:false, group:'Events', output:[{id:'out'}], editor:[], func:()=>({out:true}) },
+    { name:'onSceneLoad', receiver:false, group:'Events', output:[{id:'out'}], editor:[], func:()=>({out:true}) },
     { name:'onTick', receiver:false, group:'Events', output:[{id:'out'}], editor:[], func:()=>({out:true}) },
     { name:'onKeybind', receiver:false, group:'Events', output:[{id:'out'}], editor:[{name:'Keybind',type:'selector',value:ctx=>(ctx?.keybinds||['Enter',...Array.from({length:10},(_,i)=>String(i)),...Array.from({length:26},(_,i)=>String.fromCharCode(65+i))]),selected:'Enter'}], func:()=>({out:true}) },
     { name:'onTouch', receiver:false, group:'Events', output:[{id:'out'}], editor:[{name:'Event',type:'selector',value:()=>['up','down','move','pressed','unpressed','dblclick'],selected:'down'}], func:()=>({out:true}) },
@@ -188,6 +189,23 @@
       editor:[{name:'Body',type:'selector',value:()=>['Static','Kinematic','Dynamic'],selected:null},{name:'Mass',type:'number',value:null},{name:'Gravity',type:'number',value:null},{name:'Friction',type:'number',value:null},{name:'Bounciness',type:'number',value:null},{name:'Fixed Rotation',type:'bool',value:null},{name:'isCollider',type:'bool',value:null}],
       func:(ctx,v)=>{ctx.setPhysics?.(v);return {out:true};}
     },
+    {
+      name:'setJoint', receiver:true, group:'Actions', output:[{id:'out'}],
+      editor:[
+        {name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''},
+        {name:'Enabled',type:'bool',value:null},
+        {name:'Motor',type:'bool',value:null},{name:'Motor Speed',type:'number',value:null},{name:'Motor Torque',type:'number',value:null},
+        {name:'Limit',type:'bool',value:null},{name:'Lower Angle',type:'number',value:null},{name:'Upper Angle',type:'number',value:null},
+        {name:'Target Angle',type:'number',value:null},{name:'Return Spring',type:'number',value:null},{name:'Return Damp',type:'number',value:null},{name:'Friction Torque',type:'number',value:null},
+        {name:'Frequency',type:'number',value:null},{name:'Damping',type:'number',value:null},{name:'Distance',type:'number',value:null},{name:'Max Length',type:'number',value:null},
+        {name:'Break Force',type:'number',value:null},
+        [{name:'Anchor A X',type:'number',value:null},{name:'Anchor A Y',type:'number',value:null}],
+        [{name:'Anchor B X',type:'number',value:null},{name:'Anchor B Y',type:'number',value:null}],
+        {name:'Anchor Speed',type:'number',value:null}
+      ],
+      func:(ctx,v)=>{ctx.setJoint?.(v);return {out:true};}
+    },
+    {name:'breakJoint',receiver:true,group:'Actions',output:[{id:'out'}],editor:[{name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''}],func:(ctx,v)=>{ctx.breakJoint?.(v.Joint);return {out:true};}},
     {name:'addTag',receiver:true,group:'Actions',output:[{id:'out'}],editor:[{name:'value',type:'str',value:''}],func:(ctx,v)=>{ctx.addTag?.(v.value);return {out:true};}},
     {name:'removeTag',receiver:true,group:'Actions',output:[{id:'out'}],editor:[{name:'value',type:'str',value:''}],func:(ctx,v)=>{ctx.removeTag?.(v.value);return {out:true};}},
     {
@@ -274,6 +292,7 @@
     {name:'Interval',receiver:true,group:'Controls',output:[{id:'next'},{id:'out',col:'#d56cff'}],editor:[{name:'Milliseconds',type:'int',value:1000},{name:'cancellable',type:'bool',value:false}],func:()=>({out:true})},
     {name:'Timeout',receiver:true,group:'Controls',output:[{id:'next'},{id:'out',col:'#d56cff'}],editor:[{name:'Milliseconds',type:'int',value:1000},{name:'cancellable',type:'bool',value:false}],func:()=>({out:true})},
     {name:'isVisible',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[],func:ctx=>{const yes=!!ctx.isVisible?.();return {next:true,truth:yes,falsy:!yes};}},
+    {name:'getJoint',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[{name:'Joint',type:'selector',value:ctx=>ctx?.jointNames||[],selected:''},{name:'Check',type:'selector',value:()=>['Broken','Enabled','Angle Above','Angle Below','Speed Above','Load Above'],selected:'Broken'},{name:'Value',type:'number',value:0}],func:(ctx,v)=>{const j=ctx.getJoint?.(v.Joint);const n=Number(v.Value)||0;let yes=false;if(j){switch(v.Check){case 'Enabled':yes=!!j.enabled;break;case 'Angle Above':yes=j.angle>n;break;case 'Angle Below':yes=j.angle<n;break;case 'Speed Above':yes=Math.abs(j.speed)>n;break;case 'Load Above':yes=j.load>n;break;default:yes=!!j.broken;}}return {next:true,truth:yes,falsy:!yes};}},
     {name:'isCollidedWith',receiver:true,group:'Controls',output:[{id:'next'},{id:'truth'},{id:'falsy'}],editor:[{name:'Type',type:'selector',value:()=>['Tag','Name'],selected:'Name'},{name:'Target',type:'selector',value:ctx=>ctx?.allNodeNames||[],selected:''}],func:(ctx,v)=>{const yes=!!ctx.isCollidedWith?.(v.Target,v.Type||'Name');return {next:true,truth:yes,falsy:!yes};}}
   ];
   const SCRIPT_OUTPUT_DEFAULT_COLORS={truth:'#3c9cff',falsy:'#ff4d4d',false:'#ff4d4d',success:'#4cd97b',err:'#ff9d45',error:'#ff9d45'};
@@ -289,7 +308,7 @@
     });
   });
   scriptNodes.forEach(n=>{if(!Object.prototype.hasOwnProperty.call(n,'require'))n.require='';});
-  const scriptNodeOrder=['onLoad','onTick','onKeybind','onTouch','onMouse','onPointer','onScreenInput','onJoystick','onAudioPickup','onInputFocus','onInputChange','onColorChange','onInputBlur','onConnectionChange','onCollideWith','onUnload','onClientJoined','onClientLeft','pushOutput','saveState','loadState','removeState','clearState','setVariable','saveVariable','loadVariable','createRoom','joinRoom','setVisible','createParticles','setTransform','setText','stopAnimation','startAnimation','stepAnimation','setSprite','setInputComponent','setVelocity','setProgressBar','setPhysics','setCollider','addTag','removeTag','setSubCam','setCanvas','setCamera','Follow Object','Chase','Avoid','Create Object','duplicateFolder','setTransformFolder','Destroy Object','focusInput','blurInput','playAudio','startSpeechRecognition','stopSpeechRecognition','stopAudio','clearAudio','loadScene','Boolean','isVisible','isCollidedWith','Interval','Timeout'];
+  const scriptNodeOrder=['onLoad','onSceneLoad','onTick','onKeybind','onTouch','onMouse','onPointer','onScreenInput','onJoystick','onAudioPickup','onInputFocus','onInputChange','onColorChange','onInputBlur','onConnectionChange','onCollideWith','onUnload','onClientJoined','onClientLeft','pushOutput','saveState','loadState','removeState','clearState','setVariable','saveVariable','loadVariable','createRoom','joinRoom','setVisible','createParticles','setTransform','setText','stopAnimation','startAnimation','stepAnimation','setSprite','setInputComponent','setVelocity','setProgressBar','setPhysics','setCollider','setJoint','breakJoint','addTag','removeTag','setSubCam','setCanvas','setCamera','Follow Object','Chase','Avoid','Create Object','duplicateFolder','setTransformFolder','Destroy Object','focusInput','blurInput','playAudio','startSpeechRecognition','stopSpeechRecognition','stopAudio','clearAudio','loadScene','Boolean','isVisible','isCollidedWith','getJoint','Interval','Timeout'];
   const orderedScriptNodes=scriptNodeOrder.map(name=>scriptNodes.find(n=>n.name===name)).filter(Boolean);
   const orderedScriptNodeNames=new Set(orderedScriptNodes.map(n=>n.name));
   // Never silently drop a newly registered ScriptNode just because it has not

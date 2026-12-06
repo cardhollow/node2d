@@ -220,6 +220,8 @@
           const type = jointTypes.includes(j?.type) ? j.type : 'Wheel';
           return {
             id: String(j?.id || `joint-${i+1}`),
+            name: String(j?.name ?? '').trim().slice(0, 48) || `Joint ${i+1}`,
+            enabled: j?.enabled !== false,
             type,
             object: String(j?.object || ''),
             overridePhysics: !!j?.overridePhysics,
@@ -244,9 +246,23 @@
             frequency: Math.max(0, num(j?.frequency, 5)),
             maxForce: Math.max(0, num(j?.maxForce, 1000)),
             maxTorque: Math.max(0, num(j?.maxTorque, 1000)),
-            correctionFactor: Math.max(0, Math.min(1, num(j?.correctionFactor, 0.3)))
+            correctionFactor: Math.max(0, Math.min(1, num(j?.correctionFactor, 0.3))),
+            enableLimit: !!j?.enableLimit,
+            lowerAngle: num(j?.lowerAngle, -45),
+            upperAngle: num(j?.upperAngle, 45),
+            enableMotor: !!j?.enableMotor,
+            motorSpeed: num(j?.motorSpeed, 0),
+            maxMotorTorque: Math.max(0, num(j?.maxMotorTorque, 50000)),
+            frictionTorque: Math.max(0, num(j?.frictionTorque, 0)),
+            angularFrequency: Math.max(0, num(j?.angularFrequency, 0)),
+            angularDamping: Math.max(0, num(j?.angularDamping, 0.5)),
+            targetAngle: num(j?.targetAngle, 0),
+            breakForce: Math.max(0, num(j?.breakForce, 0))
           };
         });
+        // Joint names are how ScriptNodes find a joint, so they must be unique within the Node.
+        { const seen = new Set();
+          component.joints.forEach(j => { let n = j.name, k = 2; while (seen.has(n.toLowerCase())) n = `${j.name.slice(0, 44)} ${k++}`; j.name = n; seen.add(n.toLowerCase()); }); }
       }
       if (component.type === 'subcamera') {
         component.name = String(component.name || 'Sub Camera');
