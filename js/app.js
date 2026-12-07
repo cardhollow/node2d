@@ -264,7 +264,7 @@
   function ensureSceneCamera(scene){ if(!scene)return defaultCamera(); if(!scene.camera) scene.camera=defaultCamera(); scene.camera.aspectRatio=normalizeCameraAspect(scene.camera.aspectRatio); return scene.camera; }
   function syncSceneCamera(){ const scene=currentScene(); if(scene){ state.camera=ensureSceneCamera(scene); } }
   function defaultSkyBox(){
-    return {id:`skybox-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name:'Sky Box',index:0,enabled:true,mode:'Fixed',renderMode:'Crop',scaleX:0,scaleY:0,repeatX:0,repeatY:0,source:'Sprite',sprites:[],animations:[],variation:'Singular',modulate:'#FFFFFFFF',strength:100,opacity:100,randomRotation:false,pixelated:true,closedGap:true,directionalMovement:false,scope:'Individual',fixedCoordinates:false,orientationAware:false,directionDeg:0,speed:0,moveFps:0,randomPosition:false,rotationSpeed:0,nodeIndexed:false};
+    return {id:`skybox-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name:'Sky Box',index:0,enabled:true,mode:'Fixed',renderMode:'Crop',scaleX:0,scaleY:0,repeatX:0,repeatY:0,source:'Sprite',sprites:[],animations:[],variation:'Singular',modulate:'#FFFFFFFF',strength:100,opacity:100,randomRotation:false,pixelated:true,closedGap:true,directionalMovement:false,scope:'Individual',fixedCoordinates:false,orientationAware:false,directionDeg:0,speed:0,moveFps:0,randomPosition:false,rotationSpeed:0,nodeIndexed:false,offsetX:0,offsetY:0,offsetScope:'All',layer:'Background'};
   }
   function normalizeSkyAssetEntry(entry){
     if(typeof entry==='string')return {name:entry.split('/').pop()||'Sprite',src:entry};
@@ -302,7 +302,7 @@
       sky.directionDeg=Number.isFinite(Number(sky.directionDeg))?Number(sky.directionDeg):0;
       sky.speed=Number.isFinite(Number(sky.speed))?Number(sky.speed):0;
       // v47: Move FPS (0 = every frame), Rand Position, Directional Rotation (deg/s, signed) and Node Indexed.
-      sky.moveFps=Math.max(0,Math.min(240,Number.isFinite(Number(sky.moveFps))?Number(sky.moveFps):0));sky.randomPosition=!!sky.randomPosition;
+      sky.moveFps=Math.max(0,Math.min(240,Number.isFinite(Number(sky.moveFps))?Number(sky.moveFps):0));sky.randomPosition=!!sky.randomPosition;sky.offsetX=Number(sky.offsetX)||0;sky.offsetY=Number(sky.offsetY)||0;sky.offsetScope=sky.offsetScope==='For Each'?'For Each':'All';sky.layer=sky.layer==='Foreground'?'Foreground':'Background';
       sky.rotationSpeed=Number.isFinite(Number(sky.rotationSpeed))?Number(sky.rotationSpeed):0;sky.nodeIndexed=!!sky.nodeIndexed;
     });
     world.skyBoxes.sort((a,b)=>Number(a.index)-Number(b.index));
@@ -342,11 +342,21 @@
     const c=node?.components?.find(c=>c?.type==='node');
     return Number.isFinite(Number(c?.index)) ? Math.max(0,Math.floor(Number(c.index))) : 0;
   }
+  function separateRelativeIndexing(){return state.game?.separateRelativeIndexing===true;}
+  function nodeLayer(node){return node?.components?.find(c=>c?.type==='node')?.layer==='Background'?'Background':'Foreground';}
+  // Background Nodes always draw before Foreground Nodes; Index orders Nodes inside each layer.
+  function nodeRenderKey(node){return nodeIndex(node)+(nodeLayer(node)==='Background'?-1e9:0);}
+  function renderGroupNodes(node){
+    const all=sortedRenderNodes();
+    if(!separateRelativeIndexing())return all;
+    const rel=nodeRelativeMode(node);
+    return all.filter(n=>nodeRelativeMode(n)===rel);
+  }
   function sortedRenderNodes(scene=currentScene()) {
     if(scene===currentScene()&&state.ui.renderOrderSceneId===scene?.id&&Array.isArray(state.ui.renderOrderCache)){
       return state.ui.renderOrderCache;
     }
-    const ordered=ensureNodeIndices(scene).filter(node=>node.type==='node').sort((a,b)=>nodeIndex(a)-nodeIndex(b));
+    const sepRel=separateRelativeIndexing(),ordered=ensureNodeIndices(scene).filter(node=>node.type==='node').sort((a,b)=>sepRel?((nodeRelativeMode(a)==='Screen'?1:0)-(nodeRelativeMode(b)==='Screen'?1:0))||(nodeRenderKey(a)-nodeRenderKey(b)):nodeRenderKey(a)-nodeRenderKey(b));
     if(scene===currentScene()){
       state.ui.renderOrderSceneId=scene?.id||'';
       state.ui.renderOrderCache=ordered;
@@ -354,7 +364,7 @@
     return ordered;
   }
   function reorderNodeIndex(node,targetIndex){
-    const nodes=sortedRenderNodes();const i=nodes.indexOf(node);if(i<0)return;
+    const nodes=renderGroupNodes(node);const i=nodes.indexOf(node);if(i<0)return;
     const target=clamp(Math.floor(Number(targetIndex)||0),0,nodes.length-1);if(i===target)return;
     const other=nodes[target];
     const a=node.components?.find(x=>x?.type==='node');
@@ -366,7 +376,7 @@
     state.ui.renderOrderCache=null;state.ui.renderOrderSceneId='';
   }
   function moveNodeIndex(node,delta){
-    if(!node)return;ensureNodeIndices();const nodes=sortedRenderNodes(),i=nodes.indexOf(node),target=i+Number(delta||0);
+    if(!node)return;ensureNodeIndices();const nodes=renderGroupNodes(node),i=nodes.indexOf(node),target=i+Number(delta||0);
     if(i<0||target<0||target>=nodes.length)return status(Number(delta)>0?'Already at top':'Already at bottom');
     pushHistory();reorderNodeIndex(node,target);renderAll();status(`${node.name} moved ${Number(delta)>0?'up':'down'}`);
   }
@@ -1515,6 +1525,7 @@
     state.game.requirements=state.game.requirements&&typeof state.game.requirements==='object'?state.game.requirements:{};
     state.game.mic=state.game.mic&&typeof state.game.mic==='object'?state.game.mic:{};
     if(!state.game.mic.speechLanguage)state.game.mic.speechLanguage='en-US';
+    state.game.separateRelativeIndexing=state.game.separateRelativeIndexing===true;
     state.game.mic.continuous=state.game.mic.continuous!==false;
     state.game.mic.interimResults=state.game.mic.interimResults!==false;
     if(ensureGameSettings._reqLen!==scriptNodes.length){ensureGameSettings._reqLen=scriptNodes.length;ensureGameSettings._reqNames=[...new Set(scriptNodes.map(n=>n.require).filter(Boolean))];}
@@ -1824,9 +1835,17 @@
     uiRow.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();clearNodeSelection('ui-components');renderAll();status('Selected UI Components');});
     host.append(uiRow);
     const separator = document.createElement('div'); separator.className = 'tree-separator'; host.append(separator);
+    if(separateRelativeIndexing()){
+      for(const rel of ['World','Screen']){
+        const lab=document.createElement('div');lab.className='nodes-label';lab.textContent=`${rel} Nodes`;host.append(lab);
+        const nh=document.createElement('div');nh.id=rel==='World'?'sceneNodes':'sceneNodesScreen';host.append(nh);
+        treeRelativeFilter=rel;try{renderTreeItems(nh,currentScene().nodes,0);}finally{treeRelativeFilter=null;}
+      }
+    }else{
     const label = document.createElement('div'); label.className = 'nodes-label'; label.textContent = 'Nodes'; host.append(label);
     const nodesHost = document.createElement('div'); nodesHost.id = 'sceneNodes'; host.append(nodesHost);
     renderTreeItems(nodesHost, currentScene().nodes, 0);
+    }
     const rootDrop = document.createElement('div'); rootDrop.className = 'root-drop'; rootDrop.innerHTML = '<span class="root-drop-icon"><i class="ui-svg" data-icon="dropin"></i></span><span class="root-drop-label">Drop here to place at scene root</span>'; rootDrop.title = 'Drop here to place at scene root'; host.append(rootDrop);
     rootDrop.addEventListener('dragover', e => { e.preventDefault(); rootDrop.classList.add('drag-over'); });
     rootDrop.addEventListener('dragleave', () => rootDrop.classList.remove('drag-over'));
@@ -1834,8 +1853,13 @@
     const add = document.createElement('button'); add.className = 'add-folder'; add.innerHTML = '<span class="folder-plus-icon"><i class="ui-svg" data-icon="folderadd"></i></span>Add folder'; add.addEventListener('click', () => addFolder()); host.append(add);
   }
 
+  let treeRelativeFilter=null;
+  function treeItemMatchesRelative(item,rel){
+    if(item?.type==='folder'){const kids=Array.isArray(item.children)?item.children:[];return !kids.length?rel==='World':kids.some(k=>treeItemMatchesRelative(k,rel));}
+    return nodeRelativeMode(item)===rel;
+  }
   function renderTreeItems(host, items, depth) {
-    (Array.isArray(items) ? items : []).forEach(node => {
+    (Array.isArray(items) ? items : []).filter(item=>!treeRelativeFilter||treeItemMatchesRelative(item,treeRelativeFilter)).forEach(node => {
       normalizeSelectionState(); const wrap = document.createElement('div'); wrap.className = `tree-node scene-node${state.selectedIds.includes(node.id) ? ' selected' : ''}${state.selectedIds.length>1 && state.selectedIds.includes(node.id) ? ' multi-selected' : ''}`; wrap.dataset.nodeId = node.id; wrap.dataset.nodeType = node.type; wrap.draggable = true; wrap.style.paddingLeft = `${depth * 12}px`;
       wrap.style.width = '100%';
       const folder = node.type === 'folder'; const hasChildren = folder && Array.isArray(node.children) && node.children.length;
@@ -2304,18 +2328,20 @@
   function multiEnsureNodeComponent(node){ return multiEnsureComponent(node,'node'); }
 
   function cameraFollowOptions(){
-    const options=['This'];
+    const options=['This','Selection Center'];
     allNodes().forEach(({node})=>{ if(node.type==='node') options.push(`${node.name} [${node.numericId}]`); });
     return options;
   }
   function setCameraFollow(label){
     if(label==='This'){ state.camera.followId='this'; return; }
+    if(label==='Selection Center'){ state.camera.followId='selection'; return; }
     const m=String(label).match(/\[(\d+)\]$/);
     const node=m ? allNodes().find(({node})=>node.type==='node' && node.numericId===Number(m[1]))?.node : null;
     state.camera.followId=node?.id||'this';
   }
   function cameraFollowLabel(){
     if(state.camera.followId==='this') return 'This';
+    if(state.camera.followId==='selection') return 'Selection Center';
     const node=findNode(state.camera.followId);
     return node ? `${node.name} [${node.numericId}]` : 'This';
   }
@@ -2410,6 +2436,9 @@
       controls.push(field('Opacity',sky.opacity,'number',v=>mutate(()=>{sky.opacity=Math.max(0,Math.min(100,Number(v)||0));})));
       controls.push(checkboxField('Rand Rotation',sky.randomRotation,v=>mutate(()=>{sky.randomRotation=v;})));
       controls.push(checkboxField('Rand Position',sky.randomPosition===true,v=>mutate(()=>{sky.randomPosition=!!v;})));
+      controls.push(field('Offset X',sky.offsetX??0,'number',v=>mutate(()=>{sky.offsetX=Number.isFinite(Number(v))?Number(v):0;}),null,()=>sky.offsetX??0));
+      controls.push(field('Offset Y',sky.offsetY??0,'number',v=>mutate(()=>{sky.offsetY=Number.isFinite(Number(v))?Number(v):0;}),null,()=>sky.offsetY??0));
+      controls.push(field('Offset Scope',sky.offsetScope==='For Each'?'For Each':'All','custom-select',v=>mutate(()=>{sky.offsetScope=v==='For Each'?'For Each':'All';}),['For Each','All'],()=>sky.offsetScope==='For Each'?'For Each':'All'));
       controls.push(checkboxField('Pixelated',sky.pixelated!==false,v=>mutate(()=>{sky.pixelated=!!v;})));
       controls.push(checkboxField('Closed Gap',sky.closedGap!==false,v=>mutate(()=>{sky.closedGap=!!v;})));
       controls.push(checkboxField('Directional Movement',sky.directionalMovement===true,v=>mutate(()=>{sky.directionalMovement=!!v;},true,true)));
@@ -2424,8 +2453,9 @@
       controls.push(field('Directional Rotation',sky.rotationSpeed??0,'number',v=>mutate(()=>{sky.rotationSpeed=Number.isFinite(Number(v))?Number(v):0;},true,true),null,()=>sky.rotationSpeed??0));
       // Move FPS: how many times per second the movement/rotation is updated. 0 = every rendered frame (smooth).
       if(sky.directionalMovement||Math.abs(Number(sky.rotationSpeed)||0)>.0001)controls.push(field('FPS',sky.moveFps??0,'number',v=>mutate(()=>{sky.moveFps=Math.max(0,Math.min(240,Number.isFinite(Number(v))?Number(v):0));}),null,()=>sky.moveFps??0));
+      controls.push(field('Layer',sky.layer==='Foreground'?'Foreground':'Background','custom-select',v=>mutate(()=>{sky.layer=v==='Foreground'?'Foreground':'Background';}),['Background','Foreground'],()=>sky.layer==='Foreground'?'Foreground':'Background'));
       controls.push(checkboxField('Node Indexed',sky.nodeIndexed===true,v=>mutate(()=>{sky.nodeIndexed=!!v;},true,false)));
-      const section=componentCard(`Sky Box · ${sky.name||'Unnamed'}`,controls,false,null,`world-skybox:${sky.id}`);
+      const section=componentCard(`Sky Box · ${sky.name||'Unnamed'}`,controls,false,null,`world-skybox:${sky.id}`,{sky,world,scene});
       const assetsHost=document.createElement('div');assetsHost.className='world-skybox-assets';
       if(sky.source==='Sprite'){
         const title=document.createElement('div');title.className='world-skybox-assets-title';title.textContent='Sprites';assetsHost.append(title);
@@ -2456,7 +2486,37 @@
       const remove=document.createElement('button');remove.type='button';remove.className='btn danger';remove.textContent='Remove';remove.addEventListener('click',()=>{pushHistory('Remove Sky Box');world.skyBoxes=world.skyBoxes.filter(x=>x!==sky);world.skyBoxes.forEach((x,i)=>x.index=i);syncSkyBoxCompatibility(world);renderComponentPanel();drawWorkplace();});
       moveActions.append(up,down);fileActions.append(exportBtn,remove);actions.append(moveActions,fileActions);section.querySelector('.component-body')?.append(actions);host.append(section);
     });
-    const note=document.createElement('div');note.className='world-skybox-hint';note.textContent='Lower Index values draw behind higher Index values. Direction Deg: 90 moves left; Orientation Aware rotates each tile’s movement direction with its randomized tile orientation. FPS: how many times per second movement and rotation update (0 = every frame). Directional Rotation: degrees per second, positive = clockwise, negative = counterclockwise. Node Indexed: the Sky Box is drawn between Nodes by Index (for rain, foregrounds…) instead of behind everything.';host.append(note);
+    const note=document.createElement('div');note.className='world-skybox-hint';note.textContent='Lower Index values draw behind higher Index values. Direction Deg: 90 moves left; Orientation Aware rotates each tile’s movement direction with its randomized tile orientation. FPS: how many times per second movement and rotation update (0 = every frame). Directional Rotation: degrees per second, positive = clockwise, negative = counterclockwise. Offset X/Y: moves the Sky Box by pixels. Offset Scope All shifts the whole layer; For Each moves every tile individually, following that tile’s own orientation. Layer: Background (default) stays behind Nodes; Foreground overlays the Nodes (unless Node Indexed). Node Indexed: the Sky Box is drawn between Nodes by Index (for rain, foregrounds…) instead of behind everything.';host.append(note);
+  }
+  function copySkyBox(sky){
+    const payload={format:'node2d-skybox',version:1,skyBox:clone(sky)};
+    state.skyBoxClipboard=payload;
+    try{window.UIXClipboard?.set?.('skybox',payload);}catch(_){}
+    status(`Sky Box “${sky.name||'Sky Box'}” copied`);
+  }
+  function pasteSkyBox(scene,over=null){
+    let payload=state.skyBoxClipboard;
+    try{const rec=window.UIXClipboard?.getRecord?.();if(rec?.type==='skybox'){const shared=window.UIXClipboard.get('skybox');if(shared?.skyBox)payload=shared;}}catch(_){}
+    if(!payload?.skyBox)return status('No Sky Box copied');
+    const world=normalizeWorldScene(scene),next=clone(payload.skyBox);
+    pushHistory('Paste Sky Box');
+    next.id=`skybox-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
+    if(over&&world.skyBoxes.includes(over)){const keepName=over.name,keepIndex=over.index;Object.assign(over,next,{id:over.id,name:keepName,index:keepIndex});}
+    else{next.name=uniqueSkyBoxName(world,String(next.name||'Sky Box'));next.index=world.skyBoxes.length?Math.max(...world.skyBoxes.map(s=>Number(s.index)||0))+1:0;world.skyBoxes.push(next);}
+    normalizeWorldScene(scene);renderComponentPanel();drawWorkplace();status(over?`Pasted values into “${over.name}”`:`Pasted Sky Box “${next.name}”`);
+  }
+  function showSkyBoxMenu(target,x,y){
+    const {sky,world,scene}=target;
+    const hasClip=!!state.skyBoxClipboard||window.UIXClipboard?.getRecord?.()?.type==='skybox';
+    showContextMenu([
+      {label:'Copy',icon:'copy',action:()=>copySkyBox(sky)},
+      {label:'Paste as New Sky Box',icon:'paste',disabled:!hasClip,action:()=>pasteSkyBox(scene)},
+      {label:'Paste Values Here',icon:'paste',disabled:!hasClip,action:()=>pasteSkyBox(scene,sky)},
+      {label:'Duplicate',icon:'duplicate',action:()=>{copySkyBox(sky);pasteSkyBox(scene);}},
+      {label:'Move Up',icon:'up',action:()=>moveSkyBoxBy(sky,1,world,scene)},
+      {label:'Move Down',icon:'down',action:()=>moveSkyBoxBy(sky,-1,world,scene)},
+      {label:'Delete',icon:'delete',action:()=>{pushHistory('Remove Sky Box');world.skyBoxes=world.skyBoxes.filter(s=>s!==sky);world.skyBoxes.forEach((s,i)=>s.index=i);syncSkyBoxCompatibility(world);renderComponentPanel();drawWorkplace();}}
+    ],x,y);
   }
   function uniqueSkyBoxName(world,base){const names=new Set((world.skyBoxes||[]).map(s=>String(s.name||'').trim().toLowerCase()));let name=String(base||'Sky Box').trim()||'Sky Box',n=2;while(names.has(name.toLowerCase()))name=`${base} ${n++}`;return name;}
   function moveSkyBoxBy(sky,step,world,scene){
@@ -2484,6 +2544,9 @@
         setNodeRelativeModePreservingPosition(node,v);
         drawWorkplace();
       },['World','Screen'],()=>nodeComp.relative==='Screen'?'Screen':'World'));
+      body.append(field('Layer',nodeComp.layer==='Background'?'Background':'Foreground','custom-select',v=>{
+        pushHistory('Edit Layer');nodeComp.layer=v==='Background'?'Background':'Foreground';state.ui.renderOrderCache=null;state.ui.renderOrderSceneId='';drawWorkplace();
+      },['Background','Foreground'],()=>nodeComp.layer==='Background'?'Background':'Foreground'));
     }
     return componentCard('Node', body, false, null, `node:${node.id}`, {node,comp:nodeComp});
   }
@@ -2536,7 +2599,7 @@
     activeComponentInspectorContext={node,comp:rawInspectorComponent||comp,type:comp?.type||''};
     let rows = [];
     switch (comp.type) {
-      case 'node': rows = [checkboxField('Visibility',comp.visible!==false,v=>{comp.visible=!!v;drawWorkplace();}), field('Relative',comp.relative||'World','custom-select',v=>{setNodeRelativeModePreservingPosition(node,v);drawWorkplace();},['World','Screen'],()=>comp.relative==='Screen'?'Screen':'World')]; break;
+      case 'node': rows = [checkboxField('Visibility',comp.visible!==false,v=>{comp.visible=!!v;drawWorkplace();}), field('Relative',comp.relative||'World','custom-select',v=>{setNodeRelativeModePreservingPosition(node,v);drawWorkplace();},['World','Screen'],()=>comp.relative==='Screen'?'Screen':'World'),field('Layer',comp.layer==='Background'?'Background':'Foreground','custom-select',v=>{comp.layer=v==='Background'?'Background':'Foreground';state.ui.renderOrderCache=null;state.ui.renderOrderSceneId='';drawWorkplace();},['Background','Foreground'],()=>comp.layer==='Background'?'Background':'Foreground')]; break;
       case 'script': rows = [field('Name', comp.name || '', 'text', v => comp.name = v), field('Edit', 'Edit', 'button', () => openScriptEditor(node))]; break;
       case 'transform': rows = [axisVectorField('Position', comp.position, (x,y) => { comp.position=[Number(x)||0,Number(y)||0]; drawWorkplace(); }), axisVectorField('Scale', comp.scale, (x,y) => { comp.scale=[Number.isFinite(Number(x))?Number(x):1, Number.isFinite(Number(y))?Number(y):1]; drawWorkplace(); }), field('Angle', comp.angle[0], 'number', v => { comp.angle=[Number(v)||0]; drawWorkplace(); })]; break;
       case 'text': rows = renderTextRows(node, comp); break;
@@ -3016,7 +3079,7 @@
     header.append(strong,actions); card.append(header,body);
     if (content instanceof DocumentFragment) body.append(content); else if (Array.isArray(content)) content.forEach(x=>body.append(x)); else if (content) body.append(content);
     const selectThis=()=>{if(!copyTarget?.node||!copyTarget?.comp)return;state.ui.selectedComponentKey=foldKey;$$('.component-card.component-selected').forEach(el=>el.classList.remove('component-selected'));card.classList.add('component-selected');drawWorkplace();};
-    const showComponentMenu=e=>{e.preventDefault();e.stopPropagation();selectThis();const sameName=copyTarget?.node?.name??'';const moveItems=(copyTarget?.node&&copyTarget?.comp&&!CORE_COMPONENT_TYPES.includes(copyTarget.comp.type))?[{label:'Move Up',icon:'up',disabled:!canMoveComponent(copyTarget.node,copyTarget.comp,-1),action:()=>moveComponent(copyTarget.node,copyTarget.comp,-1)},{label:'Move Down',icon:'down',disabled:!canMoveComponent(copyTarget.node,copyTarget.comp,1),action:()=>moveComponent(copyTarget.node,copyTarget.comp,1)}]:[];const items=[...moveItems,...(copyTarget?.node&&copyTarget?.comp?[{label:`Apply to all - ${sameName}`,icon:'check',action:()=>applyComponentToSameNamedNodes(copyTarget)}]:[]),{label:'Copy',icon:'copy',action:()=>copyComponent(copyTarget)},{label:'Paste',icon:'paste',disabled:!state.componentClipboard,action:()=>pasteComponent(copyTarget)}];if(removable)items.push({label:'Delete',icon:'delete',action:()=>removeFn?.()});items.push({label:'? Documentation',icon:'help',action:()=>openDocumentation(title)});showContextMenu(items,e.clientX??0,e.clientY??0);};
+    const showComponentMenu=e=>{e.preventDefault();e.stopPropagation();selectThis();if(copyTarget?.sky){showSkyBoxMenu(copyTarget,e.clientX??0,e.clientY??0);return;}const sameName=copyTarget?.node?.name??'';const moveItems=(copyTarget?.node&&copyTarget?.comp&&!CORE_COMPONENT_TYPES.includes(copyTarget.comp.type))?[{label:'Move Up',icon:'up',disabled:!canMoveComponent(copyTarget.node,copyTarget.comp,-1),action:()=>moveComponent(copyTarget.node,copyTarget.comp,-1)},{label:'Move Down',icon:'down',disabled:!canMoveComponent(copyTarget.node,copyTarget.comp,1),action:()=>moveComponent(copyTarget.node,copyTarget.comp,1)}]:[];const items=[...moveItems,...(copyTarget?.node&&copyTarget?.comp?[{label:`Apply to all - ${sameName}`,icon:'check',action:()=>applyComponentToSameNamedNodes(copyTarget)}]:[]),{label:'Copy',icon:'copy',action:()=>copyComponent(copyTarget)},{label:'Paste',icon:'paste',disabled:!state.componentClipboard,action:()=>pasteComponent(copyTarget)}];if(removable)items.push({label:'Delete',icon:'delete',action:()=>removeFn?.()});items.push({label:'? Documentation',icon:'help',action:()=>openDocumentation(title)});showContextMenu(items,e.clientX??0,e.clientY??0);};
     card.addEventListener('contextmenu',showComponentMenu);
     card.addEventListener('pointerdown',e=>{if(e.button===2){e.stopPropagation();return;}if(e.target.closest('.component-card-header,.component-body'))selectThis();},{capture:true});
     header.addEventListener('contextmenu',showComponentMenu);
@@ -4339,7 +4402,7 @@
     return item?.image||skyBoxReadyEntry(resolved)?.image||null;
   }
   function skyBoxRenderSignature(sky,resolved,...extra){
-    return [sky?.mode,sky?.source,sky?.renderMode,sky?.variation,sky?.scaleX,sky?.scaleY,sky?.repeatX,sky?.repeatY,sky?.modulate,sky?.strength,sky?.opacity,sky?.pixelated!==false,sky?.closedGap!==false,!!sky?.randomRotation,!!sky?.directionalMovement,sky?.scope,!!sky?.fixedCoordinates,!!sky?.orientationAware,sky?.directionDeg,sky?.speed,!!sky?.randomPosition,...extra,resolved.map(row=>row.id).join(',')].join('|');
+    return [sky?.mode,sky?.source,sky?.renderMode,sky?.variation,sky?.scaleX,sky?.scaleY,sky?.repeatX,sky?.repeatY,sky?.modulate,sky?.strength,sky?.opacity,sky?.pixelated!==false,sky?.closedGap!==false,!!sky?.randomRotation,!!sky?.directionalMovement,sky?.scope,!!sky?.fixedCoordinates,!!sky?.orientationAware,sky?.directionDeg,sky?.speed,!!sky?.randomPosition,sky?.offsetScope,sky?.offsetX,sky?.offsetY,...extra,resolved.map(row=>row.id).join(',')].join('|');
   }
   function skyBoxCreateCanvas(width,height){
     const w=Math.max(1,Math.ceil(width)),h=Math.max(1,Math.ceil(height));
@@ -4409,7 +4472,9 @@
     const logicalScale=Math.max(.01,scale/dpr);
     return 2/logicalScale;
   }
+  function skyBoxAllOffset(sky){return sky?.offsetScope==='For Each'?{x:0,y:0}:{x:Number(sky?.offsetX)||0,y:Number(sky?.offsetY)||0};}
   function drawSkyBoxTileCell(ctx,img,x,y,w,h,sky,renderMode,turns=0,padIn,cellCol,cellRow){
+    if(sky?.offsetScope==='For Each'){const ox=Number(sky.offsetX)||0,oy=Number(sky.offsetY)||0,t=((Math.round(turns)%4)+4)%4;x+=t===0?ox:t===1?-oy:t===2?-ox:oy;y+=t===0?oy:t===1?ox:t===2?-oy:-ox;}
     if(sky?.randomPosition===true&&cellCol!==undefined){const jitter=skyBoxRandomOffset(cellCol,cellRow,w,h);x+=jitter.x;y+=jitter.y;}
     const pad=padIn===undefined?skyBoxGapPadding(ctx,sky):padIn,closed=sky?.closedGap!==false;
     ctx.save();
@@ -4439,10 +4504,10 @@
     let cols=Math.max(1,Math.ceil(width/tileW)+3),rows=Math.max(1,Math.ceil(height/tileH)+3);
     if(cols*rows>12000){const k=Math.sqrt(cols*rows/12000);tileW*=k;tileH*=k;cols=Math.ceil(width/tileW)+3;rows=Math.ceil(height/tileH)+3;}
     const opacity=skyBoxOpacity(sky);if(opacity<=0)return;
-    const speed=Number(sky.speed)||0,travel=skyBoxMotionTime(sky,now)/1000*speed,scope=sky.scope==='All'?'All':'Individual',drawMode=sky.renderMode==='Repeat'?'Stretch':sky.renderMode;
+    const speed=Number(sky.speed)||0,travel=skyBoxMotionTime(sky,now)/1000*speed,allOff=skyBoxAllOffset(sky),scope=sky.scope==='All'?'All':'Individual',drawMode=sky.renderMode==='Repeat'?'Stretch':sky.renderMode;
     ctx.save();ctx.globalAlpha*=opacity;ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();skyBoxSmoothing(ctx,sky);
     if(scope==='All'){
-      const baseV=skyBoxMovingVector({...sky,scope:'All'},0),rawX=baseV.x*travel,rawY=baseV.y*travel;
+      const baseV=skyBoxMovingVector({...sky,scope:'All'},0),rawX=baseV.x*travel+allOff.x,rawY=baseV.y*travel+allOff.y;
       const shiftCol=Math.floor(rawX/tileW),shiftRow=Math.floor(rawY/tileH),phaseX=rawX-shiftCol*tileW,phaseY=rawY-shiftRow*tileH;
       const firstCol=-1,lastCol=Math.ceil(width/tileW)+1,firstRow=-1,lastRow=Math.ceil(height/tileH)+1;const tilePad=skyBoxGapPadding(ctx,sky);
       for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
@@ -4457,7 +4522,7 @@
       for(let row=-1;row<rows;row++)for(let col=-1;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
         const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns);
-        const x=col*tileW,y=row*tileH,shiftX=(((v.x*travel)%tileW+tileW)%tileW),shiftY=(((v.y*travel)%tileH+tileH)%tileH);
+        const x=col*tileW,y=row*tileH,shiftX=(((v.x*travel+allOff.x)%tileW+tileW)%tileW),shiftY=(((v.y*travel+allOff.y)%tileH+tileH)%tileH);
         ctx.save();ctx.beginPath();
         // Each cell remains anchored, while its texture loops internally. Expand the
         // cell clip slightly when Closed Gap is on so fractional transform sampling
@@ -4470,7 +4535,7 @@
       const wrapW=width+tileW,wrapH=height+tileH,tilePad=skyBoxGapPadding(ctx,sky);
       for(let row=-1;row<rows;row++)for(let col=-1;col<cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image;
-        const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns),x=((col*tileW+v.x*travel+tileW)%wrapW+wrapW)%wrapW-tileW,y=((row*tileH+v.y*travel+tileH)%wrapH+wrapH)%wrapH-tileH;
+        const turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0,v=skyBoxMovingVector(sky,turns),x=((col*tileW+v.x*travel+allOff.x+tileW)%wrapW+wrapW)%wrapW-tileW,y=((row*tileH+v.y*travel+allOff.y+tileH)%wrapH+wrapH)%wrapH-tileH;
         drawSkyBoxTileCell(ctx,img,x,y,tileW,tileH,sky,drawMode,turns,tilePad,col,row);
       }
     }
@@ -4517,7 +4582,7 @@
     if(sky.renderMode==='Contain'){const fit=Math.min(width/iw,height/ih);dw=iw*fit;dh=ih*fit;}
     else if(sky.renderMode==='Crop'){const fit=Math.max(width/iw,height/ih);dw=iw*fit*skyBoxScale(sky,'scaleX');dh=ih*fit*skyBoxScale(sky,'scaleY');}
     else {dw=width*skyBoxScale(sky,'scaleX');dh=height*skyBoxScale(sky,'scaleY');}
-    ctx.drawImage(img,(width-dw)/2,(height-dh)/2,dw,dh);ctx.restore();
+    const fixedOff={x:Number(sky.offsetX)||0,y:Number(sky.offsetY)||0};ctx.drawImage(img,(width-dw)/2+fixedOff.x,(height-dh)/2+fixedOff.y,dw,dh);ctx.restore();
   }
   function drawSceneSkyBoxScreenTiles(ctx,sky,width,height,now=performance.now(),tileMetrics=null){
     if(!ctx||!sky||sky.enabled===false||width<=0||height<=0)return;
@@ -4534,9 +4599,10 @@
     if(!cache||cache.signature!==signature){
       const canvas=skyBoxCreateCanvas(width,height),c=canvas.getContext('2d');if(!c)return;
       c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);c.clearRect(0,0,width,height);c.beginPath();c.rect(0,0,width,height);c.clip();skyBoxSmoothing(c,sky);const buildPad=skyBoxGapPadding(c,sky);
-      for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      const staticOff=skyBoxAllOffset(sky),phX=(((staticOff.x%tileW)+tileW)%tileW)-tileW,phY=(((staticOff.y%tileH)+tileH)%tileH)-tileH;
+      for(let row=0;row<=rows;row++)for(let col=0;col<=cols;col++){
         const img=skyBoxResolvedImage(resolved,sky,col,row,1024)||first.image,turns=sky.randomRotation?skyBoxCellHash(col,row,0xa511e9b3)%4:0;
-        drawSkyBoxTileCell(c,img,col*tileW,row*tileH,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,buildPad,col,row);
+        drawSkyBoxTileCell(c,img,col*tileW+phX,row*tileH+phY,tileW,tileH,sky,sky.renderMode==='Repeat'?'Stretch':sky.renderMode,turns,buildPad,col,row);
       }
       cache={signature,canvas};skyBoxScreenTileCache.set(sky,cache);
     }
@@ -4603,6 +4669,11 @@
   }
   function drawSceneSkyBoxWorldTiles(ctx,sky,camera,now=performance.now()){
     if(!ctx||!sky||sky.enabled===false)return;
+    const wo=skyBoxAllOffset(sky);
+    if(wo.x||wo.y){ctx.save();ctx.translate(wo.x,wo.y);try{drawSceneSkyBoxWorldTilesCore(ctx,sky,{...camera,x:(Number(camera.x)||0)-wo.x,y:(Number(camera.y)||0)-wo.y},now);}finally{ctx.restore();}return;}
+    drawSceneSkyBoxWorldTilesCore(ctx,sky,camera,now);
+  }
+  function drawSceneSkyBoxWorldTilesCore(ctx,sky,camera,now=performance.now()){
     normalizeSkyBoxForRender(sky);
     const entries=skyBoxAssets(sky);if(!entries.length)return;
     const opacity=skyBoxOpacity(sky);if(opacity<=0)return;
@@ -4723,7 +4794,7 @@
     if(!sky||typeof sky!=='object')return;
     sky.mode=['Tile','Tiled Screen'].includes(sky.mode)?sky.mode:'Fixed';sky.source=sky.source==='Animation'?'Animation':'Sprite';
     sky.renderMode=['Crop','Stretch','Contain','Repeat'].includes(sky.renderMode)?sky.renderMode:'Crop';sky.pixelated=sky.pixelated!==false;sky.closedGap=sky.closedGap!==false;sky.directionalMovement=!!sky.directionalMovement;sky.scope=sky.scope==='All'?'All':'Individual';sky.fixedCoordinates=!!sky.fixedCoordinates;sky.orientationAware=!!sky.orientationAware;sky.directionDeg=Number(sky.directionDeg)||0;sky.speed=Number(sky.speed)||0;
-    sky.moveFps=Math.max(0,Math.min(240,Number(sky.moveFps)||0));sky.randomPosition=!!sky.randomPosition;sky.rotationSpeed=Number(sky.rotationSpeed)||0;sky.nodeIndexed=!!sky.nodeIndexed;
+    sky.moveFps=Math.max(0,Math.min(240,Number(sky.moveFps)||0));sky.randomPosition=!!sky.randomPosition;sky.offsetX=Number(sky.offsetX)||0;sky.offsetY=Number(sky.offsetY)||0;sky.offsetScope=sky.offsetScope==='For Each'?'For Each':'All';sky.layer=sky.layer==='Foreground'?'Foreground':'Background';sky.rotationSpeed=Number(sky.rotationSpeed)||0;sky.nodeIndexed=!!sky.nodeIndexed;
     if(!Array.isArray(sky.sprites))sky.sprites=[];if(!Array.isArray(sky.animations))sky.animations=[];
   }
   function hasAnimatedVisuals(){
@@ -4833,13 +4904,16 @@
     const drawEditorSkyLayer=sky=>{if(sky.mode==='Tile')drawEditorWorldSkyBox(ctx,sky,skyCam,skyNow);else drawEditorScreenSkyBoxPreview(ctx,sky,skyCam,skyNow);};
     // Node Indexed Sky Boxes are drawn between Nodes by Index (below); the rest stay behind everything.
     const indexedSkies=skies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed===true);let indexedSkyAt=0;
-    for(const sky of skies){if(sky?.enabled===false||sky.nodeIndexed===true)continue;drawEditorSkyLayer(sky);}
+    const sepRelEditor=separateRelativeIndexing(),fgEditorSkies=skies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed!==true&&sky.layer==='Foreground');let fgEditorFlushed=false;
+    const flushFgEditorSkies=()=>{if(fgEditorFlushed)return;fgEditorFlushed=true;fgEditorSkies.forEach(drawEditorSkyLayer);};
+    for(const sky of skies){if(sky?.enabled===false||sky.nodeIndexed===true||sky.layer==='Foreground')continue;drawEditorSkyLayer(sky);}
     drawAxes(ctx);drawCameraViewport(ctx,rect);drawSelectedSubCameraViewports(ctx,selectedSceneNodes().filter(n=>runtimeNodeVisible(n)));
     const renderNodes=sortedRenderNodes();
     const halfW=rect.width/(2*Math.max(.01,state.zoom))+220,stateHalfH=rect.height/(2*Math.max(.01,state.zoom))+180;
     const centerX=-state.pan.x/state.zoom,centerY=-state.pan.y/state.zoom;
     renderNodes.forEach(node=>{
-      while(indexedSkyAt<indexedSkies.length&&Number(indexedSkies[indexedSkyAt].index)<=nodeIndex(node))drawEditorSkyLayer(indexedSkies[indexedSkyAt++]);
+      if(sepRelEditor&&!fgEditorFlushed&&nodeRelativeMode(node)==='Screen')flushFgEditorSkies();
+      while(indexedSkyAt<indexedSkies.length&&Number(indexedSkies[indexedSkyAt].index)<=nodeRenderKey(node))drawEditorSkyLayer(indexedSkies[indexedSkyAt++]);
       if(component(node,'node')?.visible===false)return;
       const t=component(node,'transform');
       const pos=editorNodeWorldPosition(node),x=pos.x,y=pos.y,sx=Number(t?.scale?.[0]||1),sy=Number(t?.scale?.[1]||1),angle=Number(t?.angle?.[0]||0);
@@ -4868,6 +4942,7 @@
       }else drawNodeVisual(ctx,node,x,y,sx,sy,angle);
     });
     while(indexedSkyAt<indexedSkies.length)drawEditorSkyLayer(indexedSkies[indexedSkyAt++]);
+    flushFgEditorSkies();
     ctx.imageSmoothingEnabled=true;
     if(ctx.imageSmoothingQuality==='nearest')ctx.imageSmoothingQuality='low';
     const selectedNodes=selectedSceneNodes().filter(n=>runtimeNodeVisible(n));if(selectedNodes.length>1){drawMultiSelectionGizmo(ctx,selectedNodes);selectedNodes.forEach(node=>drawSelectedCollider(ctx,node));}else{const selected=selectedNodes[0]||selectedNode();if(selected&&runtimeNodeVisible(selected))drawGizmo(ctx,selected);if(selected&&runtimeNodeVisible(selected))drawSelectedCollider(ctx,selected);}drawSelectedJoints(ctx,selectedNodes.length?selectedNodes:[selectedNode()].filter(Boolean));drawEditorUIComponents(ctx);ctx.restore();
@@ -6790,6 +6865,8 @@
         const text=document.createElement('span');text.textContent=req;label.append(input,text);reqHost.append(label);
       });
     }
+    const sepRelBox=$('#separateRelativeIndexing');
+    if(sepRelBox){sepRelBox.checked=state.game.separateRelativeIndexing===true;sepRelBox.onchange=()=>{state.game.separateRelativeIndexing=sepRelBox.checked;state.ui.renderOrderCache=null;state.ui.renderOrderSceneId='';renderSelectionTree();drawWorkplace();resetAutoSaveTimer();status(`Separate Node Relative Indexing: ${sepRelBox.checked?'On':'Off'}`);};}
     const micSection=$('#micSettingsSection');
     if(micSection){
       micSection.hidden=state.game.requirements['Use Mic']!==true;
@@ -6911,8 +6988,8 @@
       const values=new Set(selected.map(a=>a.value));
       if(state.activeAssetTab==='Sprite'){
         const list=state.assets.Sprite;selected.forEach(old=>{
-          const idx=list.findIndex(a=>a===old||a.value===old.value);if(idx>=0)list.splice(idx,1);
-          for(const {node} of allNodes()){
+          const idx=assetIndexOf(list,old);if(idx>=0)list.splice(idx,1);
+          for(const {node} of list.some(a=>a&&a.value===old.value)?[]:allNodes()){
             const sprite=component(node,'sprite');if(sprite&&sprite.src===old.value)sprite.src='';
             const anim=component(node,'animationsprite');if(anim?.animations)anim.animations.forEach(a=>{if(a?.sprites)a.sprites=a.sprites.filter(x=>!values.has(x.src));});
           }
@@ -7257,14 +7334,22 @@
     next.name=splitAssetFilename(next.filename).base;
     state.assets.Sprite.push(next); renderAssetManager(); return next;
   }
+  // v47.1: duplicated sprites share the same image data, so assets must be matched by identity/id first.
+  // Matching by value first used to hit the wrong twin, so editing one copy overwrote its duplicate.
+  function assetIndexOf(list,asset){
+    if(!asset)return -1;
+    let i=list.indexOf(asset);if(i>=0)return i;
+    if(asset.id!=null){i=list.findIndex(a=>a&&a.id===asset.id);if(i>=0)return i;}
+    return list.findIndex(a=>a&&a.value===asset.value);
+  }
   function replaceSpriteAsset(oldAsset,nextAsset){
-    const list=state.assets.Sprite,idx=list.findIndex(a=>a===oldAsset||a.value===oldAsset?.value);
+    const list=state.assets.Sprite,idx=assetIndexOf(list,oldAsset),twinKeeps=idx>=0&&list.some((a,i)=>i!==idx&&a&&a.value===oldAsset?.value);
     const replacement={...nextAsset,type:nextAsset.type||'image/png',kind:nextAsset.kind||((nextAsset.type||'').includes('svg')?'SVG':'Raster'),editable:nextAsset.editable!==false};
     replacement.id=replacement.id||list[idx]?.id||`asset-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
     replacement.filename=uniqueAssetFilename(nextAsset.filename||nextAsset.name||list[idx]?.filename||oldAsset?.filename||'Sprite.png',idx>=0?list[idx]:null);
     replacement.name=splitAssetFilename(replacement.filename).base;
     if(idx>=0)list[idx]=replacement; else list.push(replacement);
-    for(const {node} of allNodes()){
+    for(const {node} of twinKeeps?[]:allNodes()){
       const sprite=component(node,'sprite'); if(sprite&&sprite.src===oldAsset?.value)sprite.src=replacement.value;
       const anim=component(node,'animationsprite');
       if(anim?.sprites)anim.sprites.forEach(x=>{if(x.src===oldAsset?.value)x.src=replacement.value;});
@@ -7274,9 +7359,10 @@
   }
   function deleteSpriteAsset(asset){
     askConfirm('Delete Sprite',`Delete “${asset?.name||'Sprite'}”?`,()=>{
-      const list=state.assets.Sprite,idx=list.findIndex(a=>a===asset||a.value===asset?.value);
+      const list=state.assets.Sprite,idx=assetIndexOf(list,asset);
       if(idx<0)return; const old=list[idx]; list.splice(idx,1);
-      for(const {node} of allNodes()){
+      const twinRemains=list.some(a=>a&&a.value===old.value);
+      for(const {node} of twinRemains?[]:allNodes()){
         const sprite=component(node,'sprite'); if(sprite&&sprite.src===old.value)sprite.src='';
         const anim=component(node,'animationsprite');
         if(anim?.sprites)anim.sprites=anim.sprites.filter(x=>x.src!==old.value);
@@ -7286,7 +7372,7 @@
     },'Delete');
   }
   function deleteMIDIAsset(asset){
-    askConfirm('Delete MIDI',`Delete “${asset?.name||'MIDI'}”?`,()=>{const list=state.assets.MIDI,idx=list.findIndex(a=>a===asset||a.value===asset?.value);if(idx<0)return;list.splice(idx,1);renderAssetManager();},'Delete');
+    askConfirm('Delete MIDI',`Delete “${asset?.name||'MIDI'}”?`,()=>{const list=state.assets.MIDI,idx=assetIndexOf(list,asset);if(idx<0)return;list.splice(idx,1);renderAssetManager();},'Delete');
   }
   function saveSpriteFrames(oldAssets,frames,frameSources=null){
     const old=Array.isArray(oldAssets)?oldAssets.slice():[],oldSet=new Set(old),list=state.assets.Sprite,used=new Set();
@@ -9428,7 +9514,7 @@
     const rawT=component(node,'transform')||{position:[0,0],scale:[1,1],angle:[0]}; const t=nodeEffectiveTransform(node); const p=component(node,'physics'); const c=component(node,'collider');
     const j=component(node,'joints');
     const renderRadius=editorNodeCullRadius(node,1,1);
-    return {node,relative:component(node,'node')?.relative==='Screen'?'Screen':'World',t:{position:[...t.position],scale:[...t.scale],angle:[...t.angle]},localTransform:{position:[...rawT.position],scale:[...rawT.scale],angle:[...rawT.angle]},physics:p?clone(p):null,collider:c?{...clone(c),transform:{...c.transform,position:[...c.transform.position],scale:[...c.transform.scale],angle:[...c.transform.angle]}}:null,joints:j?clone(j):null,vx:0,vy:0,omega:0,colliding:false,renderIndex:nodeIndex(node),renderRadius};
+    return {node,relative:component(node,'node')?.relative==='Screen'?'Screen':'World',t:{position:[...t.position],scale:[...t.scale],angle:[...t.angle]},localTransform:{position:[...rawT.position],scale:[...rawT.scale],angle:[...rawT.angle]},physics:p?clone(p):null,collider:c?{...clone(c),transform:{...c.transform,position:[...c.transform.position],scale:[...c.transform.scale],angle:[...c.transform.angle]}}:null,joints:j?clone(j):null,vx:0,vy:0,omega:0,colliding:false,renderIndex:nodeRenderKey(node),renderRadius};
   }
   function buildRuntimeState(scene){return runtimeAllNodes(scene).filter(({node})=>node.type==='node').map(({node})=>buildRuntimeBody(node));}
   function runtimeContainerForNode(id,items=state.runtime.scene?.nodes){if(!Array.isArray(items))return null;for(const item of items){if(!item||typeof item!=='object')continue;if(item.id===id)return items;if(item.type==='folder'){const found=runtimeContainerForNode(id,item.children);if(found)return found;}}return null;}
@@ -10200,7 +10286,7 @@
     rt.mic=mic;
     rt.dynamicScriptsByNode=dynamicScriptsByNode;
     rt.dynamicConnectionsByNode=dynamicConnectionsByNode;
-    rt.followTargets=Object.create(null);rt.moveTargets=Object.create(null);rt.shadersByNode=Object.create(null);
+    rt.followTargets=Object.create(null);rt.selectionFollowIds=null;rt.moveTargets=Object.create(null);rt.shadersByNode=Object.create(null);
     rt.aiTargets=Object.create(null);
     rt.savedStates=savedStates;
     rt.activeCollisionPairs=new Set();
@@ -10258,7 +10344,7 @@
     flushRuntimeCollisionEvents();
     processRuntimeTimers(now);updateRuntimeCamera(dt);clearRuntimeKeyEvents();}
   function runtimeCameraFromScene(scene){const cam=clone(ensureSceneCamera(scene));const baseX=Number(cam.transform.position?.[0]||0),baseY=Number(cam.transform.position?.[1]||0),baseAngle=Number(cam.transform.angle?.[0]||0);return {x:baseX,y:baseY,baseX,baseY,baseAngle,angle:baseAngle,enabled:!!cam.enabled,followId:cam.followId,followAnimation:cam.animation,speed:Number(cam.speed)||0,scale:Number(cam.scale)||1,aspectRatio:normalizeCameraAspect(cam.aspectRatio),bgColor:cam.bgColor,horizontal:Number(cam.horizontal)||0,vertical:Number(cam.vertical)||0};}
-  function runtimeFollowTarget(){const id=state.runtime.camera?.followId;if(!id||id==='this'||id==='This')return null;const body=state.runtime.bodyById?.get(id);return body?body.t:null;}
+  function runtimeFollowTarget(){const id=state.runtime.camera?.followId;if(!id||id==='this'||id==='This')return null;if(id==='selection'){const rt=state.runtime,ids=rt.selectionFollowIds||(rt.selectionFollowIds=[...(state.selectedIds||[])]);let sx=0,sy=0,n=0;for(const nid of ids){const b=rt.bodyById?.get(nid);if(b?.t){sx+=Number(b.t.position?.[0])||0;sy+=Number(b.t.position?.[1])||0;n++;}}return n?{position:[sx/n,sy/n]}:null;}const body=state.runtime.bodyById?.get(id);return body?body.t:null;}
   function updateRuntimeCamera(dt){
     const cam=state.runtime.camera;if(!cam)return;
     const target=runtimeFollowTarget();
@@ -12226,7 +12312,7 @@ function updateRuntimeAnimations(dt){
       num('Scale X',n=>{sky.scaleX=n;});num('Scale Y',n=>{sky.scaleY=n;});
       flag('Directional Movement',b=>{sky.directionalMovement=b;});num('Direction Deg',n=>{sky.directionDeg=n;});num('Speed',n=>{sky.speed=n;});
       num('FPS',n=>{sky.moveFps=clamp(n,0,240);});num('Directional Rotation',n=>{sky.rotationSpeed=n;});
-      flag('Rand Rotation',b=>{sky.randomRotation=b;});flag('Rand Position',b=>{sky.randomPosition=b;});flag('Node Indexed',b=>{sky.nodeIndexed=b;});
+      flag('Rand Rotation',b=>{sky.randomRotation=b;});flag('Rand Position',b=>{sky.randomPosition=b;});flag('Node Indexed',b=>{sky.nodeIndexed=b;});num('Offset X',n=>{sky.offsetX=n;});num('Offset Y',n=>{sky.offsetY=n;});if(has('Offset Scope'))sky.offsetScope=String(v['Offset Scope'])==='For Each'?'For Each':'All';if(has('Layer'))sky.layer=String(v.Layer)==='Foreground'?'Foreground':'Background';
       if(has('Sprite')){const asset=(state.assets.Sprite||[]).find(a=>a.name===v.Sprite);if(asset){sky.source='Sprite';sky.sprites=[{id:`sky-sprite-${Date.now()}`,name:asset.name,src:asset.value}];}}
       normalizeWorldScene(state.runtime.scene);
       return true;
@@ -13569,8 +13655,10 @@ function updateRuntimeAnimations(dt){
     // Sky Box stays behind everything, in Index order.
     const skyEnv={W,H,now:runtimeSkyNow,cam,cameraMap,tileMap:runtimeTileMap,ref:runtimeRef};
     const indexedRuntimeSkies=runtimeSkies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed===true);let indexedRuntimeSkyAt=0;
+    const sepRelRuntime=separateRelativeIndexing(),fgRuntimeSkies=runtimeSkies.filter(sky=>sky?.enabled!==false&&sky.nodeIndexed!==true&&sky.layer==='Foreground');
+    const drawFgRuntimeSkies=()=>{if(!fgRuntimeSkies.length)return;ctx.save();ctx.setTransform(m.dpr,0,0,m.dpr,0,0);for(const sky of fgRuntimeSkies)drawRuntimeSkyLayer(ctx,sky,skyEnv);ctx.restore();};
     for(const sky of runtimeSkies){
-      if(sky?.enabled===false||sky.nodeIndexed===true)continue;
+      if(sky?.enabled===false||sky.nodeIndexed===true||sky.layer==='Foreground')continue;
       drawRuntimeSkyLayer(ctx,sky,skyEnv);
     }
 
@@ -13595,6 +13683,7 @@ function updateRuntimeAnimations(dt){
       else break;
     }
     while(indexedRuntimeSkyAt<indexedRuntimeSkies.length){ctx.save();ctx.setTransform(m.dpr,0,0,m.dpr,0,0);drawRuntimeSkyLayer(ctx,indexedRuntimeSkies[indexedRuntimeSkyAt++],skyEnv);ctx.restore();}
+    if(sepRelRuntime)drawFgRuntimeSkies();
     drawRuntimeColliders(ctx);
     drawRuntimeJoints(ctx);
     ctx.restore();
@@ -13604,6 +13693,7 @@ function updateRuntimeAnimations(dt){
     ctx.translate(m.viewW/2,m.viewH/2);
     for(const b of renderBodies){if(b.relative!=='Screen'||!runtimeNodeVisible(b?.node)||component(b?.node,'canvas'))continue;const screenPos=runtimeScreenNodePosition(b.node,b.t,m),x=screenPos.x,y=screenPos.y;if(runtimeDrawWithShaders(ctx,b,x,y))continue;let cache=b._renderCache;const liveTexture=!!(component(b.node,'sprite')||component(b.node,'input'));if(liveTexture)cache=null;else if(!cache&&!runtimeNodeIsAnimated(b.node)){cache=runtimeBuildStaticVisualCache(b);b._renderCache=cache;}if(cache){ctx.save();ctx.translate(x,y);ctx.rotate(Number(b.t.angle?.[0]||0)*Math.PI/180);ctx.scale(Number(b.t.scale?.[0])||1,Number(b.t.scale?.[1])||1);ctx.drawImage(cache.canvas,cache.x,cache.y);ctx.restore();}else drawNodeVisual(ctx,b.node,x,y,b.t.scale[0],b.t.scale[1],b.t.angle[0]);}
     ctx.restore();
+    if(!sepRelRuntime)drawFgRuntimeSkies();
 
     // Screen-space UI uses the logical screen box. Smart Camera expands/contracts
     // that box with the real display aspect ratio; Stretch/Crop/Windowboxing keep 1280x720.

@@ -247,6 +247,8 @@
         {name:'Strength',type:'int',value:null},
         {name:'Modulate',type:'col',value:null},
         [{name:'Scale X',type:'int',value:null},{name:'Scale Y',type:'int',value:null}],
+        [{name:'Offset X',type:'int',value:null},{name:'Offset Y',type:'int',value:null}],
+        {name:'Offset Scope',type:'selector',value:['For Each','All'],selected:null},
         {name:'Directional Movement',type:'bool',value:null},
         {name:'Direction Deg',type:'int',value:null},
         {name:'Speed',type:'int',value:null},
@@ -254,7 +256,8 @@
         {name:'Directional Rotation',type:'int',value:null},
         {name:'Rand Rotation',type:'bool',value:null},
         {name:'Rand Position',type:'bool',value:null},
-        {name:'Node Indexed',type:'bool',value:null}
+        {name:'Node Indexed',type:'bool',value:null},
+        {name:'Layer',type:'selector',value:['Background','Foreground'],selected:null}
       ],
       func:(ctx,v)=>{ctx.setSkyBox?.(v);return {out:true};}
     },
