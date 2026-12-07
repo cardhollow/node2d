@@ -1968,6 +1968,21 @@
         "subtitle": "Mixed-value control does not commit",
         "contents": "<h2>Multi-selection value will not commit</h2><p>Press <strong>Enter</strong> or click/focus outside the control. Changing selection also forces the active edit to commit before the inspector is rebuilt. If values differ, first click <code>&lt;&gt;</code> to activate the normal field; the field starts from the first selected Node and then applies the committed value to the current selection.</p>",
         "id": "troubleshooting--mixed-value-commit"
+      },
+      {
+        "subtitle": "Sky Box: Offset X, Offset Y and Offset Scope",
+        "contents": "<h2>Sky Box: Offset X, Offset Y and Offset Scope</h2><p><strong>Offset X</strong> and <strong>Offset Y</strong> move a Sky Box by pixels, so you can nudge a sky or its tiles without building anything complicated. Positive X moves right and positive Y moves down.</p><p><strong>Offset Scope</strong> chooses how the offset applies. <code>All</code> shifts the whole layer (tiles keep their relative layout and the layer stays covered). <code>For Each</code> moves every tile individually from its own slot, following that tile's orientation when Rand Rotation is on, so gaps or overlaps can appear.</p><p>A Fixed single image moves by the offset in either scope. The setSkyBox ScriptNode has matching <code>Offset X</code>, <code>Offset Y</code> and <code>Offset Scope</code> inputs; leave them empty to keep the current value.</p>",
+        "id": "v471-skybox-offset"
+      },
+      {
+        "subtitle": "Sky Box copy and paste",
+        "contents": "<h2>Sky Box copy and paste</h2><p>Right-click a Sky Box card to <strong>Copy</strong>, <strong>Paste as New Sky Box</strong>, <strong>Paste Values Here</strong> (keeps the target's name and index), <strong>Duplicate</strong>, Move Up/Down or Delete. Sky Boxes can be pasted into other Scenes too.</p>",
+        "id": "v471-skybox-copy"
+      },
+      {
+        "subtitle": "Sprite Editor: duplicated sprites",
+        "contents": "<h2>Sprite Editor: duplicated sprites</h2><p>Duplicated sprites share identical image data. Saving or deleting a sprite now matches the exact asset instead of the first asset with the same image, so editing one copy no longer overwrites its twin. Nodes that use an image keep it while an identical copy still exists in the Asset Manager.</p>",
+        "id": "v471-sprite-twins"
       }
     ]
   },
@@ -2018,6 +2033,21 @@
         "subtitle": "Sprite Angle",
         "contents": "<h2>Sprite Angle</h2><p>The Sprite Component has an <strong>Angle</strong> field (degrees) that rotates the sprite around its centre. The setSprite ScriptNode has a matching <code>Angle</code> input; leave it empty to keep the current angle. Older setSprite ScriptNodes migrate automatically.</p>",
         "id": "v47-sprite-angle"
+      },
+      {
+        "subtitle": "Separate Node Relative Indexing",
+        "contents": "<h2>Separate Node Relative Indexing</h2><p>Game Settings → <strong>Separate Node Relative Indexing</strong> (off by default). When on, World and Screen Nodes have independent Index orders (a World Node and a Screen Node may both be Index 0), Move Up/Down only reorders within the same Relative group, and the Selection panel shows <strong>World Nodes</strong> and <strong>Screen Nodes</strong> lists instead of a single Nodes list (folders appear in each list that contains matching Nodes).</p><p>In this mode Foreground Sky Boxes overlay World Nodes only; Screen Nodes are drawn above them. With it off, Foreground Sky Boxes overlay World and Screen Nodes.</p>",
+        "id": "v471-separate-relative"
+      },
+      {
+        "subtitle": "Sky Box and Node Layer",
+        "contents": "<h2>Sky Box and Node Layer</h2><p><strong>Sky Box Layer</strong>: Background (default) stays behind Nodes. Foreground draws over the Nodes, which is useful for rain, fog and vignettes. A Sky Box with <strong>Node Indexed</strong> checked ignores Layer and is placed between Nodes by Index. The setSkyBox ScriptNode has a matching <code>Layer</code> selector.</p><p><strong>Node Layer</strong> (Node component): Foreground (default) or Background. Background Nodes always draw before Foreground Nodes; Index orders Nodes within a layer. Order bottom to top: Background Sky Boxes, Background Nodes, Foreground Nodes (with Node Indexed Sky Boxes between them by Index), Foreground Sky Boxes.</p>",
+        "id": "v471-layers"
+      },
+      {
+        "subtitle": "Camera Follow: Selection Center",
+        "contents": "<h2>Camera Follow: Selection Center</h2><p>The Scene Camera <strong>Follow</strong> selector has a new <strong>Selection Center</strong> option. In Play the camera follows the average position of the Nodes that were selected in the editor when Play started; if nothing was selected it behaves like This.</p>",
+        "id": "v471-selection-center"
       }
     ]
   },
