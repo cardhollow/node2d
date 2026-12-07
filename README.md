@@ -1,6 +1,10 @@
 # Node2D
 
-Node2D is a browser-based 2D game engine and visual editor by CardHollow (v47.0.0). Build games with Scenes, Nodes, Components, visual ScriptNodes, assets, cameras, audio, MIDI, runtime testing, and web export.
+Node2D is a browser-based 2D game engine and visual editor by CardHollow (v47.1.0). Build games with Scenes, Nodes, Components, visual ScriptNodes, assets, cameras, audio, MIDI, runtime testing, and web export.
+
+## Version 47.1.0
+
+Sky Box Offset X/Y/Scope (and setSkyBox inputs), working Sky Box copy/paste menu, fix for duplicated sprites being overwritten by their twins, Separate Node Relative Indexing, Sky Box/Node Background-Foreground Layer, Camera Follow Selection Center.
 
 ## Version 47.0.0
 
