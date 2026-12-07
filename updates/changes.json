@@ -1,5 +1,40 @@
 [
   {
+    "title": "Version 47.1.0",
+    "items": [
+      {
+        "id": "v47-1-0-offset",
+        "subtitle": "Sky Box Offset X / Y / Scope",
+        "contents": "Move Sky Boxes by pixels. Scope All shifts the layer, For Each moves each tile. Also available in setSkyBox."
+      },
+      {
+        "id": "v47-1-0-skycopy",
+        "subtitle": "Sky Box copy and paste fixed",
+        "contents": "The Sky Box context menu now has working Copy, Paste as New, Paste Values Here, Duplicate, Move and Delete."
+      },
+      {
+        "id": "v47-1-0-sprite",
+        "subtitle": "Sprite Editor duplicate bug fixed",
+        "contents": "Editing or deleting one of several identical sprites no longer changes the others or the Nodes using them."
+      },
+      {
+        "id": "v47-1-0-sepindex",
+        "subtitle": "Separate Node Relative Indexing",
+        "contents": "New Game Setting: separate Index orders and Selection lists for World and Screen Nodes."
+      },
+      {
+        "id": "v47-1-0-layers",
+        "subtitle": "Sky Box and Node Layer",
+        "contents": "Background/Foreground Layer for Sky Boxes (default Background) and Nodes (default Foreground); setSkyBox has Layer."
+      },
+      {
+        "id": "v47-1-0-selcenter",
+        "subtitle": "Camera Follow: Selection Center",
+        "contents": "Camera can follow the center of the Nodes selected when Play starts."
+      }
+    ]
+  },
+  {
     "title": "Version 47.0.0",
     "items": [
       {
